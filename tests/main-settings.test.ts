@@ -258,6 +258,37 @@ describe('normalizeSettings: accounts', () => {
 
 
 describe('SettingsStore passphrase handling', () => {
+  it.each(['auto', 'manual', 'none'] as const)('reset preserves sessions under the %s policy', async (passphraseMode) => {
+    const store = new SettingsStore()
+    store.init()
+    store.replaceAccounts(liveAccount('account-secret'), 'a1bcdefg', 7)
+    store.update({
+      theme: 'dark',
+      concurrency: 8,
+      passphraseMode,
+      keychainPassphrase: 'manual-secret',
+      isolateSessionHome: false
+    })
+
+    const reset = store.reset()
+    expect(reset.theme).toBe(defaultSettings().theme)
+    expect(reset.concurrency).toBe(defaultSettings().concurrency)
+    expect(reset.activeAccountId).toBe('a1bcdefg')
+    expect(reset.accountCounter).toBe(7)
+    expect(reset.accounts[0]?.passphrase).toBe('')
+    expect(reset.keychainPassphrase).toBe('********')
+    expect(reset.passphraseMode).toBe(passphraseMode)
+    expect(reset.isolateSessionHome).toBe(false)
+    await store.persistNow()
+
+    const reloaded = new SettingsStore()
+    reloaded.init()
+    await reloaded.load()
+    expect(reloaded.getInternal().accounts).toEqual(liveAccount('account-secret'))
+    expect(reloaded.getInternal().keychainPassphrase).toBe('manual-secret')
+    expect(reloaded.getInternal().activeAccountId).toBe('a1bcdefg')
+  })
+
   it('only hands out the global passphrase under the manual policy', async () => {
     const store = new SettingsStore()
     store.init()

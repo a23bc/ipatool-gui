@@ -43,6 +43,9 @@ export function SettingsView(): ReactNode {
   const [releasesLoading, setReleasesLoading] = useState(false)
   const [detecting, setDetecting] = useState(false)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
+  // Settings snapshots mask secrets after each save. Keep the input's draft
+  // locally so that an IPC reply cannot erase the characters being typed.
+  const [passphraseDraft, setPassphraseDraft] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -332,8 +335,12 @@ export function SettingsView(): ReactNode {
           {settings.passphraseMode === 'manual' ? (
             <Field label={t('settings.account.passphraseValue')} hint={t('settings.account.passphraseWarning')} stacked>
               <TextInput
-                value={settings.keychainPassphrase === '********' ? '' : settings.keychainPassphrase}
-                onChange={(value) => void update({ keychainPassphrase: value })}
+                value={passphraseDraft}
+                placeholder={settings.keychainPassphrase === '********' ? '********' : ''}
+                onChange={(value) => {
+                  setPassphraseDraft(value)
+                  void update({ keychainPassphrase: value })
+                }}
                 type="password"
                 mono
                 className="w-full"

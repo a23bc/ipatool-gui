@@ -16,7 +16,7 @@ merged is to keep it small and to show how you verified it.
 
 ## Development
 
-Requirements: Node 20.19+ and npm.
+Requirements: Node 22.12+ (LTS) and npm.
 
 ```bash
 npm install

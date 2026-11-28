@@ -243,6 +243,23 @@ describe('AccountRegistry: naming and env', () => {
 })
 
 describe('AccountRegistry: leases', () => {
+  it('shares the first generated passphrase across simultaneous leases', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    reg.setCredentialStore(id, 'file')
+    const staleProfile = required(reg.get(id))
+    const leases = await Promise.all(Array.from({ length: 6 }, () => reg.acquire(id)))
+    try {
+      expect(new Set(leases.map((lease) => lease.passphrase)).size).toBe(1)
+      expect(leases[0]!.passphrase.length).toBeGreaterThan(20)
+      expect(required(reg.get(id)).passphrase).toBe(leases[0]!.passphrase)
+      expect(await reg.passphraseFor(staleProfile)).toBe(leases[0]!.passphrase)
+    } finally {
+      for (const lease of leases) lease.release()
+    }
+  })
+
   it('hands out an environment and a per-account passphrase without locking on Windows', async () => {
     const reg = registry()
     await reg.init()

@@ -98,6 +98,8 @@ async function pump(set: Set, get: Get): Promise<void> {
         } else {
           failed.add(id)
         }
+      } catch {
+        if (generation === myGeneration) failed.add(id)
       } finally {
         const remaining = adjustInFlight(myGeneration, -1)
         // A worker from a superseded generation must not touch the new pool's
@@ -127,6 +129,7 @@ export const useVersionsStore = create<VersionsState>()((set, get) => ({
     // generation keeps its own in-flight counter, so workers still running from
     // it cannot disturb the new pool's accounting.
     generation += 1
+    const myGeneration = generation
     queue = []
     requested.clear()
     failed.clear()
@@ -141,10 +144,18 @@ export const useVersionsStore = create<VersionsState>()((set, get) => ({
       error: null
     })
 
-    const result = await window.api.listVersions(
-      { appId: app.id || undefined, bundleID: app.bundleID || undefined },
-      platform || undefined
-    )
+    let result
+    try {
+      result = await window.api.listVersions(
+        { appId: app.id || undefined, bundleID: app.bundleID || undefined },
+        platform || undefined
+      )
+    } catch (error) {
+      if (generation !== myGeneration) return
+      set({ loading: false, error: { message: String(error), hint: null, code: null } })
+      return
+    }
+    if (generation !== myGeneration) return
 
     if (!result.ok) {
       set({

@@ -423,7 +423,7 @@ export const en = {
   'settings.advanced.openSettingsFile': 'Open settings file',
   'settings.advanced.openUserData': 'Open data folder',
   'settings.advanced.reset': 'Reset all settings',
-  'settings.advanced.resetConfirm': 'Reset every setting to its default?',
+  'settings.advanced.resetConfirm': 'Reset preferences to their defaults? Accounts, sessions and keyring settings will be preserved.',
 
   'settings.about.version': 'App version',
   'settings.about.electron': 'Electron',

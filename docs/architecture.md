@@ -313,7 +313,7 @@ npm run lint         # ESLint（typescript-eslint + react/react-hooks）
 npm run format       # Prettier
 ```
 
-覆盖率门槛在 `vitest.config.ts`：`src/shared/**` 按高水位设卡（纯函数层），
+覆盖率门槛在 `vitest.config.mts`：`src/shared/**` 按高水位设卡（纯函数层），
 全局地板随 main 进程测试的补齐逐步上调。CI 对以上四项全量执行。
 
 ---

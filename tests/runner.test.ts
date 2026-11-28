@@ -106,11 +106,13 @@ describePosix('startProcess kill escalation (audit P2-8)', () => {
   const node = process.execPath
 
   it('terminates a child that exits on SIGTERM', async () => {
+    let ready!: () => void
+    const installed = new Promise<void>((resolve) => { ready = resolve })
     const handle = startProcess(node, {
-      args: ['-e', 'process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1000)']
+      args: ['-e', 'process.on("SIGTERM", () => process.exit(0)); console.log("ready"); setInterval(() => {}, 1000)'],
+      onLine: (line) => { if (line === 'ready') ready() }
     })
-    // Give the child time to install its handler.
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    await installed
     handle.kill()
     const outcome = await handle.promise
     expect(outcome.killed).toBe(true)
@@ -121,10 +123,14 @@ describePosix('startProcess kill escalation (audit P2-8)', () => {
     // Before the fix this hung until the test timeout: the escalation timer
     // tested `child.killed`, which Node sets the moment SIGTERM is *sent*, so
     // the SIGKILL branch was dead code and the child survived.
+    let ready!: () => void
+    const installed = new Promise<void>((resolve) => { ready = resolve })
     const handle = startProcess(node, {
-      args: ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)']
+      args: ['-e', 'process.on("SIGTERM", () => {}); console.log("ready"); setInterval(() => {}, 1000)'],
+      onLine: (line) => { if (line === 'ready') ready() }
     })
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    // A fixed sleep races child startup when the full suite saturates the CPU.
+    await installed
     const started = Date.now()
     handle.kill()
     const outcome = await handle.promise

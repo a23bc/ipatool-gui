@@ -18,6 +18,7 @@
  *   re-run with `--auth-code`, which keeps the whole flow inside the GUI.
  */
 
+import { setTimeout as delay } from 'node:timers/promises'
 import type {
   AccountInfo,
   DownloadOutcome,
@@ -122,6 +123,8 @@ interface ExecuteOptions {
    * queue) can cancel the process before the promise settles.
    */
   onTask?: (taskId: string) => void
+  /** Cancels startup, retry backoff and the running download process. */
+  signal?: AbortSignal
 }
 
 interface ExecuteResult {
@@ -196,8 +199,9 @@ function secretList(passphrase: string, extra: string[] = []): string[] {
 const STOREFRONT_RETRY_DELAYS_MS = [1_000, 2_500]
 
 /** Retries only the transient storefront-discovery failure, never a user error. */
-async function withStorefrontRetry<T>(run: () => Promise<T>): Promise<T> {
+async function withStorefrontRetry<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
+    signal?.throwIfAborted()
     try {
       return await run()
     } catch (error) {
@@ -205,7 +209,7 @@ async function withStorefrontRetry<T>(run: () => Promise<T>): Promise<T> {
       if (attempt >= STOREFRONT_RETRY_DELAYS_MS.length || !isStorefrontDiscoveryFailure(message)) {
         throw error
       }
-      await new Promise((resolve) => setTimeout(resolve, STOREFRONT_RETRY_DELAYS_MS[attempt]))
+      await delay(STOREFRONT_RETRY_DELAYS_MS[attempt], undefined, { signal })
     }
   }
 }
@@ -213,7 +217,9 @@ async function withStorefrontRetry<T>(run: () => Promise<T>): Promise<T> {
 export class IpatoolApi {
   /** Runs one ipatool invocation end-to-end and returns its parsed output. */
   private async execute(options: ExecuteOptions): Promise<ExecuteResult> {
+    options.signal?.throwIfAborted()
     const binary = await engineManager.ensure()
+    options.signal?.throwIfAborted()
     const settings = settingsStore.getInternal()
 
     // Reserving the account is what pins this call to one session: it yields the
@@ -225,6 +231,7 @@ export class IpatoolApi {
       forLogin: options.forLogin === true
     })
     try {
+      options.signal?.throwIfAborted()
       const args = withGlobals(options.args, {
         format: 'json',
         verbose: settings.verbose,
@@ -235,7 +242,6 @@ export class IpatoolApi {
       const secrets = secretList(lease.passphrase, options.secrets ?? [])
       const handle = taskRegistry.create(options.kind, options.label, args, secrets)
       const taskId = handle.record.id
-      options.onTask?.(taskId)
 
       const events: ZerologEvent[] = []
       const textLines: string[] = []
@@ -286,8 +292,17 @@ export class IpatoolApi {
       })
 
       taskRegistry.registerCanceller(taskId, (hard) => running.kill(hard))
-
-      const run = await running.promise
+      const abort = (): void => { running.kill() }
+      options.signal?.addEventListener('abort', abort, { once: true })
+      let run: RunOutcome
+      try {
+        // Register first: onTask can synchronously request cancellation.
+        options.onTask?.(taskId)
+        if (options.signal?.aborted) abort()
+        run = await running.promise
+      } finally {
+        options.signal?.removeEventListener('abort', abort)
+      }
       const outcome = buildOutcome(events, textLines)
 
       const state = run.killed ? 'canceled' : run.code === 0 && !outcome.errorEvent ? 'succeeded' : 'failed'
@@ -567,6 +582,7 @@ export class IpatoolApi {
       purchase?: boolean
       /** Account the download belongs to; omitted means the active one. */
       accountId?: string
+      signal?: AbortSignal
     },
     onProgress: (sample: ProgressSample) => void,
     onTask?: (taskId: string) => void
@@ -578,6 +594,7 @@ export class IpatoolApi {
         interactive: true,
         cwd: options.output || undefined,
         accountId: options.accountId,
+        signal: options.signal,
         args: downloadArgs({
           ...options.selector,
           output: options.output,
@@ -595,7 +612,7 @@ export class IpatoolApi {
         output: readString(success, 'output'),
         purchased: success.purchased === true
       }
-    })
+    }, options.signal)
   }
 
   /** Raw passthrough for the power-user console. */

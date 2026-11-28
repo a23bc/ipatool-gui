@@ -30,7 +30,7 @@ export interface PurchasesState {
   error: { message: string; hint: string | null; code: string | null } | null
   /** Account the loaded pages belong to. */
   accountId: string
-  /** Bumped on every account change, so a stale page is never merged in. */
+  /** Bumped on account/platform changes so stale pages are never merged in. */
   epoch: number
 
   setPlatform: (platform: Platform) => void
@@ -48,28 +48,45 @@ export function appKey(app: StoreApp): string {
   return `${app.id}|${app.bundleID}`
 }
 
-function cacheKey(accountId: string): string {
-  return `ipatool-purchases:${accountId}`
+interface PurchasesCache {
+  version: 1
+  apps: StoreApp[]
+  loadedPages: number[]
+  page: number
+  totalCount: number
+}
+
+function cacheKey(accountId: string, platform: Platform, pageSize: number): string {
+  return `ipatool-purchases:${accountId}:${platform}:${pageSize}`
 }
 
 /** Last successful page set, so the tab can paint instantly on revisit. */
-function readCache(accountId: string): StoreApp[] {
-  if (!accountId) return []
+function readCache(accountId: string, platform: Platform, pageSize: number): PurchasesCache | null {
+  if (!accountId) return null
   try {
-    const raw = localStorage.getItem(cacheKey(accountId))
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) ? (parsed as StoreApp[]) : []
+    const raw = localStorage.getItem(cacheKey(accountId, platform, pageSize))
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as PurchasesCache | null
+    if (
+      !parsed || parsed.version !== 1 || !Array.isArray(parsed.apps) ||
+      !Array.isArray(parsed.loadedPages) ||
+      !Number.isInteger(parsed.page) || parsed.page < 1 ||
+      !Number.isFinite(parsed.totalCount) || parsed.totalCount < 0 ||
+      !parsed.loadedPages.includes(parsed.page) ||
+      !parsed.loadedPages.every((page) => Number.isInteger(page) && page >= 1 && page <= parsed.page)
+    ) return null
+    return parsed
   } catch {
-    return []
+    return null
   }
 }
 
-function writeCache(accountId: string, apps: StoreApp[]): void {
-  if (!accountId) return
+function writeCache(accountId: string, platform: Platform, pageSize: number, snapshot: PurchasesCache): void {
+  // Keep the last complete checkpoint rather than truncating rows while saving
+  // a later page cursor, which would permanently skip the missing purchases.
+  if (!accountId || snapshot.apps.length > 1000) return
   try {
-    // Cap so a huge library cannot blow the localStorage quota.
-    localStorage.setItem(cacheKey(accountId), JSON.stringify(apps.slice(0, 1000)))
+    localStorage.setItem(cacheKey(accountId, platform, pageSize), JSON.stringify(snapshot))
   } catch {
     /* quota / private mode - cache is optional */
   }
@@ -91,7 +108,7 @@ export const usePurchasesStore = create<PurchasesState>()((set, get) => ({
   loadedPages: [],
   page: 1,
   totalCount: 0,
-  platform: '',
+  platform: useAppStore.getState().settings.defaultPlatform,
   filter: '',
   selection: [],
   loading: false,
@@ -101,8 +118,13 @@ export const usePurchasesStore = create<PurchasesState>()((set, get) => ({
   epoch: 0,
 
   setPlatform: (platform) => {
-    set({ platform })
-    if (get().loaded) void get().load(1, false)
+    if (get().platform === platform) return
+    const shouldLoad = get().loaded || get().loading
+    set((state) => ({
+      platform, apps: [], loadedPages: [], page: 1, totalCount: 0,
+      selection: [], loading: false, loaded: false, error: null, epoch: state.epoch + 1
+    }))
+    if (shouldLoad) void get().load(1, false)
   },
 
   setFilter: (filter) => set({ filter }),
@@ -114,6 +136,7 @@ export const usePurchasesStore = create<PurchasesState>()((set, get) => ({
     const settings = useAppStore.getState().settings
     const accountId = currentAccountId()
     const epoch = get().epoch
+    const platform = get().platform
     set({ loading: true, error: null })
 
     let result
@@ -121,12 +144,12 @@ export const usePurchasesStore = create<PurchasesState>()((set, get) => ({
       result = await window.api.listPurchases({
         page,
         maxResults: settings.purchasesPageSize,
-        platform: get().platform || undefined
+        platform: platform || undefined
       })
     } catch (error) {
       // Same contract as search.run: an IPC rejection must roll the loading
       // state back instead of leaving the view spinning forever.
-      if (get().epoch !== epoch) return
+      if (get().epoch !== epoch || currentAccountId() !== accountId) return
       set({ loading: false, error: { message: String(error), hint: null, code: null } })
       return
     }
@@ -158,18 +181,22 @@ export const usePurchasesStore = create<PurchasesState>()((set, get) => ({
     }
     for (const app of incoming) byKey.set(appKey(app), app)
     const merged = mergeIntoExisting ? Array.from(byKey.values()) : incoming
+    const nextPage = mergeIntoExisting ? Math.max(get().page, page) : page
+    const loadedPages = mergeIntoExisting ? Array.from(new Set([...get().loadedPages, page])) : [page]
 
     set({
       apps: merged,
-      page,
+      page: nextPage,
       totalCount: result.data.totalCount,
-      loadedPages: append ? Array.from(new Set([...get().loadedPages, page])) : [page],
+      loadedPages,
       loading: false,
       loaded: true,
       error: null,
       accountId
     })
-    writeCache(accountId, merged)
+    writeCache(accountId, platform, settings.purchasesPageSize, {
+      version: 1, apps: merged, page: nextPage, loadedPages, totalCount: result.data.totalCount
+    })
   },
 
   async loadMore() {
@@ -218,12 +245,15 @@ export const usePurchasesStore = create<PurchasesState>()((set, get) => ({
   hydrateFromCache() {
     const accountId = currentAccountId()
     if (!accountId) return
-    const cached = readCache(accountId)
-    if (cached.length === 0) return
+    const cached = readCache(accountId, get().platform, useAppStore.getState().settings.purchasesPageSize)
+    if (!cached) return
     set((state) => {
       if (state.loading || state.apps.length > 0) return state
       return {
-        apps: cached,
+        apps: cached.apps,
+        page: cached.page,
+        totalCount: cached.totalCount,
+        loadedPages: cached.loadedPages,
         loaded: true,
         accountId,
         epoch: state.epoch

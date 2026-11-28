@@ -5,7 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 const root = fileURLToPath(new URL('./src/renderer', import.meta.url))
 
-// Renderer-only Vite config. The main/preload processes are bundled by
+// ESM renderer-only Vite config. The main/preload processes are bundled by
 // scripts/build-main.mjs with esbuild (see `npm run build:main`).
 export default defineConfig({
   root,
@@ -25,6 +25,7 @@ export default defineConfig({
     assetsInlineLimit: 4096,
     reportCompressedSize: false,
     chunkSizeWarningLimit: 900,
+    rolldownOptions: { output: { comments: { legal: false } } },
     // No manual chunk splitting, deliberately.
     //
     // Splitting only pays off for (a) HTTP cache reuse across deploys and
@@ -37,8 +38,5 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true
-  },
-  esbuild: {
-    legalComments: 'none'
   }
 })

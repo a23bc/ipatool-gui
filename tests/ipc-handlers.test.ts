@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
 
+vi.mock('node:fs/promises', async (original) => ({ ...await original<typeof import('node:fs/promises')>() }))
+
 const state = vi.hoisted(() => ({
   handlers: new Map<string, Handler>(),
   opened: [] as string[],
@@ -145,6 +147,7 @@ vi.mock('@main/queue', () => ({
       state.queueControl.push([id, action])
     },
     clearFinished: () => {},
+    on: () => {},
     setConcurrency: () => {},
     deletePartial: async () => ({ deleted: false, path: null })
   }
@@ -199,7 +202,19 @@ vi.mock('@main/update', () => ({
 vi.mock('@main/window', () => ({ syncTitleBarOverlay: () => {} }))
 vi.mock('@main/paths', () => ({ expandUserPath: (value: string) => value }))
 
-import { registerIpc } from '@main/ipc'
+import { applySettings, broadcast, publishAccounts, registerEventForwarding, registerIpc } from '@main/ipc'
+import { IPC } from '@shared/ipc'
+import type { AccountProfile, AccountsSnapshot, QueueItem, Settings, TaskRecord } from '@shared/types'
+import { BrowserWindow, clipboard, dialog, nativeTheme, Notification } from 'electron'
+import { accounts, AccountError } from '@main/accounts'
+import { ipatoolApi, ApiError } from '@main/api'
+import { engineManager, EngineError } from '@main/engine'
+import { settingsStore } from '@main/settings'
+import { downloadQueue } from '@main/queue'
+import { taskRegistry } from '@main/tasks'
+import * as session from '@main/session'
+import { artworkCache } from '@main/artwork'
+import * as fs from 'node:fs/promises'
 
 function call(channel: string, ...args: unknown[]): unknown {
   const handler = state.handlers.get(channel)
@@ -208,12 +223,167 @@ function call(channel: string, ...args: unknown[]): unknown {
 }
 
 beforeEach(() => {
+  vi.restoreAllMocks()
   state.handlers.clear()
   state.opened.length = 0
   state.rawCalls.length = 0
   state.queueControl.length = 0
   state.installCalls.length = 0
   registerIpc()
+})
+
+const profile: AccountProfile = {
+  id: 'a1bcdefg', name: 'Account 1', remark: '', email: 'me@example.com', dsid: '1',
+  credentialStore: 'file', passphrase: 'secret', createdAt: 1, lastUsedAt: 1
+}
+const signedIn: AccountsSnapshot = {
+  accounts: [{ ...profile, signedIn: true, active: true, stateDir: '/sessions/account', conflict: null }],
+  activeId: profile.id, credentialSlot: 'file', slotBridge: 'not-needed', slotDetail: '', legacy: null
+}
+
+function liveWindow() {
+  const win = {
+    isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => false), isMaximized: vi.fn(() => false),
+    minimize: vi.fn(), maximize: vi.fn(), unmaximize: vi.fn(), close: vi.fn(), show: vi.fn(),
+    flashFrame: vi.fn(), once: vi.fn(), webContents: { send: vi.fn() }
+  }
+  vi.spyOn(BrowserWindow, 'getAllWindows').mockReturnValue([win as unknown as BrowserWindow])
+  return win
+}
+
+describe('IPC forwarding and structured failures', () => {
+  it('returns metadata, preferences and engine capabilities', async () => {
+    expect(call(IPC.AppInfo)).toMatchObject({ appVersion: '0.1.1', locale: 'en-US', paths: { userData: state.userData } })
+    expect(call(IPC.SettingsGet)).toEqual({ downloadDir: state.downloadDir })
+    expect(call(IPC.SettingsUpdate, { theme: 'dark' })).toEqual({ theme: 'dark' })
+    expect(call(IPC.SettingsUpdate, null)).toEqual({})
+    expect(call(IPC.SettingsReset)).toEqual({})
+    expect(call(IPC.EngineStatus)).toMatchObject({ state: 'idle' })
+    expect(await call(IPC.EngineDetect, true)).toMatchObject({ state: 'idle' })
+    expect(await call(IPC.EngineUninstall)).toMatchObject({ state: 'idle' })
+    expect(await call(IPC.EngineReleases)).toEqual({ ok: true, data: [], taskId: '' })
+    expect(await call(IPC.EngineCheckUpdate)).toMatchObject({ hasUpdate: false })
+    expect(await call(IPC.AppCheckUpdate)).toEqual({})
+    expect(await call(IPC.AccountsGet)).toMatchObject({ activeId: '' })
+    await call(IPC.EngineInstall)
+    await call(IPC.EngineInstall, null)
+    expect(state.installCalls).toEqual([['', false], ['', false]])
+  })
+
+  it('forwards store selectors and supplies defaults for missing requests', async () => {
+    const search = vi.spyOn(ipatoolApi, 'search')
+    expect(await call(IPC.StoreSearch, { term: 'app', limit: 5, platform: 'iphone' })).toMatchObject({ ok: true })
+    expect(search).toHaveBeenLastCalledWith('app', 5, 'iphone')
+    await call(IPC.StoreSearch)
+    expect(search).toHaveBeenLastCalledWith('', undefined, undefined)
+    const versions = vi.spyOn(ipatoolApi, 'listVersions')
+    await call(IPC.StoreVersions, { appId: 42 }, 'ipad')
+    expect(versions).toHaveBeenLastCalledWith({ appId: 42 }, 'ipad')
+    await call(IPC.StoreVersions)
+    expect(versions).toHaveBeenLastCalledWith({}, undefined)
+    const metadata = vi.spyOn(ipatoolApi, 'getVersionMetadata')
+    await call(IPC.StoreVersionMetadata, null, 123)
+    expect(metadata).toHaveBeenLastCalledWith({}, '123', undefined)
+    const purchases = vi.spyOn(ipatoolApi, 'listPurchases')
+    await call(IPC.StorePurchases)
+    expect(purchases).toHaveBeenLastCalledWith(1, undefined, undefined)
+    await call(IPC.StorePurchases, { page: 3, maxResults: 50, platform: 'macos' })
+    expect(purchases).toHaveBeenLastCalledWith(3, 50, 'macos')
+    const purchase = vi.spyOn(ipatoolApi, 'purchase')
+    await call(IPC.StorePurchase, null)
+    expect(purchase).toHaveBeenCalledWith({}, undefined)
+  })
+
+  it.each([
+    [new ApiError('network failed', 'network', 'task-1', 1), { code: 'network', taskId: 'task-1', exitCode: 1 }],
+    [new ApiError('missing', 'not-signed-in', '', null), { code: 'not-signed-in', taskId: '', exitCode: null }],
+    [new AccountError('wrong session', 'session-mismatch'), { code: 'session-mismatch', exitCode: null }],
+    [new EngineError('no engine', 'not-found'), { code: 'not-found', exitCode: null }],
+    [new Error('unexpected'), { code: 'internal', error: 'unexpected' }],
+    ['bridge unavailable', { code: 'internal', error: 'bridge unavailable' }]
+  ])('preserves actionable failure details for %s', async (error, expected) => {
+    vi.spyOn(ipatoolApi, 'search').mockRejectedValueOnce(error)
+    expect(await call(IPC.StoreSearch, { term: 'app' })).toMatchObject({ ok: false, ...expected })
+  })
+})
+
+describe('IPC account lifecycle', () => {
+  it('publishes the signed-in active identity and clears it when the account is absent', async () => {
+    vi.spyOn(accounts, 'snapshot').mockResolvedValueOnce(signedIn)
+    expect(await publishAccounts()).toEqual(signedIn)
+    expect(call(IPC.AuthAccount)).toEqual({ name: profile.name, email: profile.email })
+    await publishAccounts()
+    expect(call(IPC.AuthAccount)).toBeNull()
+  })
+
+  it('validates account IDs and sanitizes remarks', async () => {
+    const add = vi.spyOn(accounts, 'add')
+    await call(IPC.AccountsAdd, 'Personal')
+    await call(IPC.AccountsAdd, 42)
+    expect(add.mock.calls).toEqual([['Personal'], ['']])
+    const remark = vi.spyOn(accounts, 'setRemark')
+    await call(IPC.AccountsUpdate, profile.id, { remark: 'Home' })
+    await call(IPC.AccountsUpdate, profile.id, {})
+    expect(remark.mock.calls).toEqual([[profile.id, 'Home'], [profile.id, '']])
+    await expect(call(IPC.AccountsUpdate, '../../bad', {})).rejects.toThrow()
+    expect(await call(IPC.AccountsVerify, profile.id)).toMatchObject({ check: { status: 'ok' } })
+    expect(await call(IPC.AccountsRefresh)).toMatchObject({ accounts: [] })
+  })
+
+  it('updates the cached identity when activating or signing out an account', async () => {
+    const activate = vi.spyOn(session, 'switchTo')
+    activate.mockResolvedValueOnce({ snapshot: signedIn, check: { status: 'ok', account: null, expected: profile.id, message: '' } })
+    expect(await call(IPC.AccountsActivate, profile.id)).toMatchObject({ snapshot: signedIn })
+    expect(call(IPC.AuthAccount)).toEqual({ name: profile.name, email: profile.email })
+    activate.mockResolvedValueOnce({ snapshot: { ...signedIn, accounts: [] }, check: { status: 'signed-out', account: null, expected: profile.id, message: '' } })
+    await call(IPC.AccountsActivate, profile.id)
+    expect(call(IPC.AuthAccount)).toBeNull()
+  })
+
+  it.each(['queued', 'running', 'waiting', 'paused'])('refuses to remove an account with %s downloads', async (state) => {
+    vi.spyOn(downloadQueue, 'snapshot').mockReturnValue({ items: [{ accountId: profile.id, state } as QueueItem], concurrency: 2, active: 0 })
+    const remove = vi.spyOn(accounts, 'remove')
+    await expect(call(IPC.AccountsRemove, profile.id)).rejects.toThrow(/downloads in the queue/)
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it.each(['done', 'canceled', 'error'])('allows removal when only %s downloads remain', async (state) => {
+    vi.spyOn(downloadQueue, 'snapshot').mockReturnValue({ items: [{ accountId: profile.id, state } as QueueItem], concurrency: 2, active: 0 })
+    expect(await call(IPC.AccountsRemove, profile.id)).toMatchObject({ removedDir: false, snapshot: { accounts: [] } })
+  })
+
+  it('pins login to the requested account and captures successful sessions', async () => {
+    const login = vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({ status: 'ok', account: { name: 'Me', email: profile.email }, message: '', taskId: 't' })
+    const captured = vi.spyOn(session, 'afterLogin')
+    await call(IPC.AuthLogin, profile.email, 'password', '123456', profile.id)
+    expect(login).toHaveBeenCalledWith(profile.email, 'password', '123456', profile.id)
+    expect(captured).toHaveBeenCalledWith(profile.id, { name: 'Me', email: profile.email })
+    await call(IPC.AuthLogin, null, null)
+    expect(login).toHaveBeenLastCalledWith('', '', undefined, profile.id)
+  })
+
+  it('keeps successful auth results when the optional session probe fails', async () => {
+    vi.spyOn(session, 'afterLogin').mockRejectedValue(new Error('probe failed'))
+    vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({ status: 'ok', account: { name: 'Me', email: profile.email }, message: '', taskId: 't' })
+    expect(await call(IPC.AuthLogin, profile.email, 'password')).toMatchObject({ status: 'ok' })
+    vi.spyOn(ipatoolApi, 'accountInfoOrNull').mockResolvedValueOnce({ name: 'Me', email: profile.email })
+    expect(await call(IPC.AuthRefresh, profile.id)).toEqual({ name: 'Me', email: profile.email })
+    vi.spyOn(ipatoolApi, 'accountInfoOrNull').mockRejectedValueOnce(new Error('offline'))
+    expect(await call(IPC.AuthRefresh)).toBeNull()
+  })
+
+  it('deletes the saved credential snapshot only after a successful revoke', async () => {
+    vi.spyOn(accounts, 'get').mockReturnValue(profile)
+    const clear = vi.spyOn(accounts, 'clearSnapshot')
+    const mark = vi.spyOn(accounts, 'markIdentity')
+    expect(await call(IPC.AuthRevoke, profile.id)).toMatchObject({ ok: true })
+    expect(clear).toHaveBeenCalledWith(profile)
+    expect(mark).toHaveBeenCalledWith(profile.id, { email: '', dsid: '', name: profile.name })
+    clear.mockClear()
+    vi.spyOn(ipatoolApi, 'revoke').mockRejectedValueOnce(new ApiError('offline', 'network', '', null))
+    expect(await call(IPC.AuthRevoke)).toMatchObject({ ok: false, code: 'network' })
+    expect(clear).not.toHaveBeenCalled()
+  })
 })
 
 describe('fs:open-path allow-list (audit P2-16)', () => {
@@ -293,5 +463,185 @@ describe('engine:install version validation (audit P2-16)', () => {
     const result = (await call('engine:install', '../../evil', true)) as { state: string }
     expect(result.state).toBe('error')
     expect(state.installCalls).toHaveLength(0)
+  })
+})
+
+describe('IPC queue and artwork operations', () => {
+  it('forwards queue commands and persists a bounded concurrency', async () => {
+    expect(call(IPC.QueueGet)).toEqual({ items: [], concurrency: 2, active: 0 })
+    const enqueue = vi.spyOn(downloadQueue, 'enqueue')
+    vi.spyOn(fs, 'mkdir').mockResolvedValue(undefined)
+    await call(IPC.QueueEnqueue, { items: [{ appId: 42 }] })
+    expect(enqueue).toHaveBeenLastCalledWith([{ appId: 42 }])
+    await call(IPC.QueueEnqueue, null)
+    expect(enqueue).toHaveBeenLastCalledWith([])
+    const clear = vi.spyOn(downloadQueue, 'clearFinished')
+    call(IPC.QueueClearFinished)
+    expect(clear).toHaveBeenCalledTimes(1)
+    const update = vi.spyOn(settingsStore, 'update')
+    const concurrency = vi.spyOn(downloadQueue, 'setConcurrency')
+    call(IPC.QueueSetConcurrency, 99)
+    expect(update).toHaveBeenLastCalledWith({ concurrency: 8 })
+    call(IPC.QueueSetConcurrency, 'invalid')
+    expect(update).toHaveBeenLastCalledWith({ concurrency: 1 })
+    expect(concurrency).toHaveBeenLastCalledWith(1)
+    expect(await call(IPC.QueueDeletePartial, 42)).toEqual({ deleted: false, path: null })
+    call(IPC.QueueControl, 'd1', null)
+    expect(state.queueControl).toEqual([])
+  })
+
+  it('handles cancellation and imports only parsed download entries', async () => {
+    expect(await call(IPC.QueueImport)).toBe(0)
+    liveWindow()
+    const picker = vi.spyOn(dialog, 'showOpenDialog')
+    picker.mockResolvedValueOnce({ canceled: true, filePaths: [] })
+    expect(await call(IPC.QueueImport)).toBe(0)
+    picker.mockResolvedValueOnce({ canceled: false, filePaths: [] })
+    expect(await call(IPC.QueueImport)).toBe(0)
+    picker.mockResolvedValue({ canceled: false, filePaths: ['/imports/apps.txt'] })
+    const read = vi.spyOn(fs, 'readFile')
+    read.mockResolvedValueOnce('# comment only')
+    expect(await call(IPC.QueueImport)).toBe(0)
+    read.mockResolvedValueOnce(['com.example.app', '4242'].join(String.fromCharCode(10)))
+    const enqueue = vi.spyOn(downloadQueue, 'enqueue')
+    expect(await call(IPC.QueueImport)).toBe(2)
+    expect(enqueue).toHaveBeenCalledWith([expect.objectContaining({ bundleID: 'com.example.app' }), expect.objectContaining({ appId: 4242 })])
+  })
+
+  it('normalizes artwork inputs and treats fetch failures as optional', async () => {
+    const get = vi.spyOn(artworkCache, 'get')
+    expect(await call(IPC.ArtworkGet, '42', 'GB')).toBeNull()
+    expect(get).toHaveBeenLastCalledWith(42, 'gb')
+    get.mockRejectedValueOnce(new Error('offline'))
+    expect(await call(IPC.ArtworkGet, 42, '../../bad')).toBeNull()
+    expect(get).toHaveBeenLastCalledWith(42, 'us')
+    expect(await call(IPC.ArtworkClearCache)).toBe(0)
+  })
+})
+
+describe('IPC files and shell operations', () => {
+  it('handles canceled, missing and selected directory/file picker results', async () => {
+    const picker = vi.spyOn(dialog, 'showOpenDialog')
+    expect(await call(IPC.FsPickDirectory)).toBeNull()
+    expect(await call(IPC.FsPickFile)).toBeNull()
+    liveWindow()
+    picker.mockResolvedValueOnce({ canceled: false, filePaths: ['/downloads'] })
+    expect(await call(IPC.FsPickDirectory, 'Downloads', '/default')).toBe('/downloads')
+    picker.mockResolvedValueOnce({ canceled: false, filePaths: [] })
+    expect(await call(IPC.FsPickDirectory)).toBeNull()
+    picker.mockResolvedValueOnce({ canceled: false, filePaths: ['/engine/ipatool'] })
+    expect(await call(IPC.FsPickFile, 'Engine', [{ name: 'Binary', extensions: ['*'] }])).toBe('/engine/ipatool')
+    picker.mockResolvedValueOnce({ canceled: false, filePaths: [] })
+    expect(await call(IPC.FsPickFile, undefined, [])).toBeNull()
+  })
+
+  it('only opens external http(s) links and converts copied payloads to text', async () => {
+    await call(IPC.ShellOpenExternal, 'https://example.com')
+    await call(IPC.ShellOpenExternal, 'file:///etc/passwd')
+    await call(IPC.ShellOpenExternal, null)
+    expect(state.opened).toEqual(['https://example.com'])
+    const copy = vi.spyOn(clipboard, 'writeText')
+    call(IPC.ShellCopy, 42)
+    expect(copy).toHaveBeenLastCalledWith('42')
+    call(IPC.ShellCopy, null)
+    expect(copy).toHaveBeenLastCalledWith('')
+    call(IPC.FsReveal, '/downloads/app.ipa')
+    call(IPC.FsReveal, '')
+    call(IPC.FsReveal, null)
+    expect(state.opened).toEqual(['https://example.com', '/downloads/app.ipa'])
+  })
+
+  it('returns safe metadata for files that exist or disappear', async () => {
+    const info = vi.spyOn(fs, 'stat')
+    info.mockResolvedValue({ size: 123, mtimeMs: 456, isDirectory: () => false } as Awaited<ReturnType<typeof fs.stat>>)
+    expect(await call(IPC.FsExists, '/downloads/app.ipa')).toBe(true)
+    expect(await call(IPC.FsStatPackage, '/downloads/app.ipa')).toEqual({ size: 123, mtime: 456 })
+    info.mockRejectedValue(new Error('missing'))
+    expect(await call(IPC.FsExists, null)).toBe(false)
+    expect(await call(IPC.FsStatPackage, null)).toEqual({ size: null, mtime: null })
+    info.mockResolvedValue({ isDirectory: () => true } as Awaited<ReturnType<typeof fs.stat>>)
+    expect(await call(IPC.FsOpenPath, state.downloadDir)).toBe('')
+  })
+
+  it('exports actual task records only when the save dialog returns a path', async () => {
+    const picker = vi.spyOn(dialog, 'showSaveDialog')
+    expect(await call(IPC.TasksExport)).toBeNull()
+    liveWindow()
+    picker.mockResolvedValueOnce({ canceled: false, filePath: '' })
+    expect(await call(IPC.TasksExport)).toBeNull()
+    picker.mockResolvedValueOnce({ canceled: false, filePath: '/exports/log.txt' })
+    const task = { id: 't1', kind: 'search', label: 'Search', state: 'succeeded', exitCode: 0, command: 'ipatool search app', lines: [{ t: 0, stream: 'stdout', level: 'info', text: 'found' }] } as TaskRecord
+    vi.spyOn(taskRegistry, 'list').mockReturnValue([task])
+    const write = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
+    expect(await call(IPC.TasksExport)).toBe('/exports/log.txt')
+    expect(write).toHaveBeenCalledWith('/exports/log.txt', expect.stringContaining('stdout/info: found'), 'utf8')
+    expect(call(IPC.TasksList)).toEqual([task])
+    const get = vi.spyOn(taskRegistry, 'get')
+    call(IPC.TasksGet, 1)
+    expect(get).toHaveBeenCalledWith('1')
+    const cancel = vi.spyOn(taskRegistry, 'cancel')
+    call(IPC.TasksCancel, 1)
+    expect(cancel).toHaveBeenCalledWith('1')
+    const clear = vi.spyOn(taskRegistry, 'clear')
+    call(IPC.TasksClear)
+    expect(clear).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('IPC window and event forwarding', () => {
+  it('ignores closed windows and forwards native window controls', () => {
+    call(IPC.WindowToggleMaximize)
+    call(IPC.WindowMinimize)
+    call(IPC.WindowClose)
+    call(IPC.WindowSetChromeDimmed, true)
+    const win = liveWindow()
+    broadcast('test', { value: 1 })
+    expect(win.webContents.send).toHaveBeenLastCalledWith('test', { value: 1 })
+    win.isDestroyed.mockReturnValueOnce(true)
+    broadcast('test', { value: 2 })
+    expect(win.webContents.send).toHaveBeenCalledTimes(1)
+    call(IPC.WindowMinimize)
+    expect(win.minimize).toHaveBeenCalledTimes(1)
+    call(IPC.WindowToggleMaximize)
+    expect(win.maximize).toHaveBeenCalledTimes(1)
+    win.isMaximized.mockReturnValueOnce(true)
+    call(IPC.WindowToggleMaximize)
+    expect(win.unmaximize).toHaveBeenCalledTimes(1)
+    call(IPC.WindowClose)
+    expect(win.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('applies settings to the actual queue and log cap', () => {
+    const concurrency = vi.spyOn(downloadQueue, 'setConcurrency')
+    const lineCap = vi.spyOn(taskRegistry, 'setLineCap')
+    applySettings({ theme: 'dark', concurrency: 4, maxLogLines: 500 } as Settings)
+    expect(concurrency).toHaveBeenCalledWith(4)
+    expect(lineCap).toHaveBeenCalledWith(500)
+    expect(nativeTheme.themeSource).toBe('dark')
+  })
+
+  it('broadcasts source events and flashes only an unfocused live window', () => {
+    const listeners = new Map<string, (...args: unknown[]) => void>()
+    vi.spyOn(taskRegistry, 'on').mockImplementation((channel, fn) => { listeners.set('task:' + String(channel), fn); return taskRegistry })
+    vi.spyOn(engineManager, 'on').mockImplementation((channel, fn) => { listeners.set('engine:' + String(channel), fn); return engineManager })
+    vi.spyOn(downloadQueue, 'on').mockImplementation((channel, fn) => { listeners.set('queue:' + String(channel), fn); return downloadQueue })
+    vi.spyOn(nativeTheme, 'on').mockImplementation((channel, fn) => { listeners.set('theme:' + channel, fn); return nativeTheme })
+    const win = liveWindow()
+    registerEventForwarding()
+    for (const [source, channel] of [['task:created', 'task:created'], ['task:log', 'task:log'], ['task:finished', 'task:finished'], ['engine:status', 'engine:status'], ['queue:snapshot', 'queue:snapshot'], ['queue:progress', 'queue:progress']]) {
+      listeners.get(source!)!({ id: 'event' })
+      expect(win.webContents.send).toHaveBeenLastCalledWith(channel, { id: 'event' })
+    }
+    listeners.get('queue:item-finished')!({ state: 'done' })
+    expect(win.flashFrame).toHaveBeenCalledWith(true)
+    const focus = win.once.mock.calls[0]![1] as () => void
+    focus()
+    expect(win.flashFrame).toHaveBeenLastCalledWith(false)
+    win.isFocused.mockReturnValueOnce(true)
+    listeners.get('queue:item-finished')!({ state: 'error' })
+    expect(win.flashFrame).toHaveBeenCalledTimes(2)
+    listeners.get('theme:updated')!()
+    expect(win.webContents.send).toHaveBeenLastCalledWith('system:theme', 'light')
+    expect(Notification.isSupported()).toBe(false)
   })
 })
