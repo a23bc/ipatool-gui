@@ -3,19 +3,15 @@ import { Icon } from './Icon'
 
 const FieldContext = createContext<{ labelId: string; hintId?: string } | undefined>(undefined)
 
-/** A titled group of settings, rendered as a card. */
+/** A settings group with its heading above the card of controls. */
 export function Section({ title, children }: { title: string; children: ReactNode }): ReactNode {
   const titleId = useId()
   return (
-    <section className="card overflow-hidden" aria-labelledby={titleId}>
-      <h3
-        id={titleId}
-        className="border-b px-4 py-3 text-[12.5px] font-semibold"
-        style={{ borderColor: 'var(--border)' }}
-      >
+    <section className="settings-section" aria-labelledby={titleId}>
+      <h3 id={titleId} className="settings-section-title">
         {title}
       </h3>
-      <div className="flex flex-col">{children}</div>
+      <div className="card flex flex-col overflow-hidden">{children}</div>
     </section>
   )
 }

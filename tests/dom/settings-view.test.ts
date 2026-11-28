@@ -199,11 +199,30 @@ describe('settings categories', () => {
 
   it('separates all categories and keeps module overrides collapsed inside the engine category', async () => {
     await render()
-    for (const category of ['downloads', 'engine', 'account', 'advanced', 'about'] as const) {
+    for (const category of [
+      'general',
+      'downloads',
+      'engine',
+      'account',
+      'advanced',
+      'about',
+    ] as const) {
       await navigate(category)
       expect(container.querySelector('[role="region"] h2')?.textContent).toBe(
         useAppStore.getState().t('settings.section.' + category),
       )
+      const sections = [...container.querySelectorAll('section')]
+      expect(sections.length).toBeGreaterThan(0)
+      for (const section of sections) {
+        const heading = section.querySelector('h3')!
+        const card = section.querySelector('.card')!
+        expect(heading).not.toBeNull()
+        expect(card).not.toBeNull()
+        expect(section.getAttribute('aria-labelledby')).toBe(heading.id)
+        expect(heading.parentElement).toBe(section)
+        expect(heading.nextElementSibling).toBe(card)
+        expect(card.contains(heading)).toBe(false)
+      }
       if (category === 'engine') {
         const summaries = [...container.querySelectorAll('details')]
         expect(summaries).toHaveLength(2)
@@ -299,6 +318,43 @@ describe('settings categories', () => {
     expect(api.updateSettings).not.toHaveBeenCalled()
   })
 
+  it('keeps installation guidance visible while releases load and reports loading beside the controls', async () => {
+    let finish!: (value: Operation<EngineRelease[]>) => void
+    api.listEngineReleases.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    await render()
+    await navigate('engine')
+    const t = useAppStore.getState().t
+    const selector = container.querySelector('[aria-label="Version to install"]')!
+    const field = selector.closest('.settings-field')!
+    const hint = field.querySelector('.settings-field-label p:last-child')!
+    const status = field.querySelector('[role="status"]')!
+    expect(hint.textContent).toBe(t('settings.engine.installHelp'))
+    expect(status.textContent).toBe(t('settings.engine.releasesLoading'))
+    expect(status.closest('.settings-field-control')).not.toBeNull()
+    expect(selector.textContent).toBe('2.8.1')
+
+    await act(async () =>
+      finish({
+        ok: true,
+        taskId: 'releases',
+        data: [
+          { version: '2.8.0', publishedAt: null, prerelease: false, hasAssetForThisPlatform: true },
+        ],
+      }),
+    )
+    expect(field.querySelector('.settings-field-label p:last-child')).toBe(hint)
+    expect(hint.textContent).toBe(t('settings.engine.installHelp'))
+    expect(status.textContent).toBe('')
+    expect(selector.textContent).toBe('2.8.1')
+    await choose('Version to install', '2.8.0')
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ engineVersion: '2.8.0' })
+  })
+
   it.each(['rejection', 'failure'] as const)(
     'allows retrying release-list %s without dropping the selected version',
     async (kind) => {
@@ -315,6 +371,12 @@ describe('settings categories', () => {
       await render()
       await navigate('engine')
       expect(container.textContent).toContain('Could not load releases')
+      expect(container.textContent).toContain(
+        useAppStore.getState().t('settings.engine.installHelp'),
+      )
+      expect(container.textContent).not.toContain(
+        useAppStore.getState().t('settings.engine.releasesLoading'),
+      )
       expect(container.querySelector('[aria-label="Version to install"]')?.textContent).toBe(
         '2.8.1',
       )

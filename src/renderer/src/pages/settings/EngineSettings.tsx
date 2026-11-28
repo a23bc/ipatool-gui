@@ -34,7 +34,7 @@ export function EngineSettings(): ReactNode {
   const appInfo = useAppStore((state) => state.appInfo)
   const toast = useUiStore((state) => state.toast)
   const [releases, setReleases] = useState<EngineRelease[]>([])
-  const [releasesLoading, setReleasesLoading] = useState(false)
+  const [releasesLoading, setReleasesLoading] = useState(true)
   const [detecting, setDetecting] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [releasesFailed, setReleasesFailed] = useState(false)
@@ -173,9 +173,7 @@ export function EngineSettings(): ReactNode {
         hint={
           engineUpdate?.hasUpdate && engineUpdate.latest
             ? t('settings.engine.updateHelp')
-            : releasesLoading
-              ? t('settings.engine.releasesLoading')
-              : t('settings.engine.installHelp')
+            : t('settings.engine.installHelp')
         }
       >
         <div className="flex flex-wrap items-center gap-2">
@@ -217,6 +215,18 @@ export function EngineSettings(): ReactNode {
               ? t('settings.engine.updateNow', { version: engineUpdate.latest })
               : t('engine.setup.install')}
           </button>
+          <span
+            role="status"
+            aria-atomic="true"
+            className="inline-flex items-center gap-1.5 text-[11.5px] dim"
+          >
+            {releasesLoading ? (
+              <>
+                <Spinner size={12} />
+                {t('settings.engine.releasesLoading')}
+              </>
+            ) : null}
+          </span>
         </div>
       </Field>
 
