@@ -48,7 +48,7 @@ export interface SearchState {
   history: string[]
   /** Account the displayed results were fetched for. */
   accountId: string
-  /** Bumped on every account change, so in-flight searches can be discarded. */
+  /** Bumped on every search or account change to discard stale responses. */
   epoch: number
 
   setTerm: (term: string) => void
@@ -106,7 +106,9 @@ export const useSearchStore = create<SearchState>()((set, get) => ({
 
     const { platform, limit } = get()
     const accountId = currentAccountId()
-    const epoch = get().epoch
+    const epoch = get().epoch + 1
+    // Cache hits must supersede pending requests too.
+    set({ epoch })
     const key = cacheKey(accountId, query, platform, limit)
     const cached = readCache(key)
     if (cached) {
@@ -157,7 +159,7 @@ export const useSearchStore = create<SearchState>()((set, get) => ({
   },
 
   clearResults() {
-    set({ results: [], query: '', error: null })
+    set((state) => ({ results: [], query: '', error: null, loading: false, epoch: state.epoch + 1 }))
   },
 
   clearHistory() {

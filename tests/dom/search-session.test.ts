@@ -92,6 +92,41 @@ beforeEach(() => {
 })
 
 describe('search results and the active account', () => {
+  it('keeps the newest query when an earlier search finishes last', async () => {
+    const old = deferred<Operation<SearchResult>>()
+    search.impl = () => old.promise
+    const pending = useSearchStore.getState().run('race-old')
+    search.impl = async () => ({ ok: true, data: { count: 1, apps: [app('a2')] }, taskId: 'new' })
+    await useSearchStore.getState().run('race-new')
+    old.resolve({ ok: true, data: { count: 1, apps: [app('a1')] }, taskId: 'old' })
+    await pending
+    expect(useSearchStore.getState().query).toBe('race-new')
+    expect(useSearchStore.getState().results[0]?.name).toBe('a2')
+  })
+
+  it('invalidates an in-flight search even when the newer query is cached', async () => {
+    await useSearchStore.getState().run('race-cached')
+    const old = deferred<Operation<SearchResult>>()
+    search.impl = () => old.promise
+    const pending = useSearchStore.getState().run('race-before-cache')
+    await useSearchStore.getState().run('race-cached')
+    old.resolve({ ok: true, data: { count: 1, apps: [app('a2')] }, taskId: 'old' })
+    await pending
+    expect(useSearchStore.getState().query).toBe('race-cached')
+    expect(useSearchStore.getState().results[0]?.name).toBe('a1')
+  })
+
+  it('does not repopulate results after they are cleared', async () => {
+    const old = deferred<Operation<SearchResult>>()
+    search.impl = () => old.promise
+    const pending = useSearchStore.getState().run('race-cleared')
+    useSearchStore.getState().clearResults()
+    old.resolve({ ok: true, data: { count: 1, apps: [app('a1')] }, taskId: 'old' })
+    await pending
+    expect(useSearchStore.getState().results).toEqual([])
+    expect(useSearchStore.getState().loading).toBe(false)
+  })
+
   it('clears the results and the error when the account changes', async () => {
     await useSearchStore.getState().run('term1')
     expect(useSearchStore.getState().results).toHaveLength(1)
