@@ -410,7 +410,7 @@ export const zh: Dict = {
   'settings.advanced.openSettingsFile': '打开配置文件',
   'settings.advanced.openUserData': '打开数据目录',
   'settings.advanced.reset': '重置全部设置',
-  'settings.advanced.resetConfirm': '确定把所有设置恢复为默认值？',
+  'settings.advanced.resetConfirm': '确定将偏好设置恢复为默认值？账户、登录会话及钥匙串设置会保留。',
 
   'settings.about.version': '程序版本',
   'settings.about.electron': 'Electron',

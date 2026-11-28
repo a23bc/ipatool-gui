@@ -331,7 +331,18 @@ export class SettingsStore extends EventEmitter {
   }
 
   reset(): Settings {
-    this.settings = defaultSettings()
+    // These values select and unlock existing sessions. Resetting preferences
+    // must not orphan their directories or the accounts pinned by queue items.
+    const { accounts, activeAccountId, accountCounter, passphraseMode, keychainPassphrase, isolateSessionHome } = this.settings
+    this.settings = {
+      ...defaultSettings(),
+      accounts,
+      activeAccountId,
+      accountCounter,
+      passphraseMode,
+      keychainPassphrase,
+      isolateSessionHome
+    }
     this.persist().catch((error: unknown) => {
       console.warn('[settings] save failed:', error instanceof Error ? error.message : String(error))
     })

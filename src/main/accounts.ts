@@ -136,6 +136,7 @@ export class AccountRegistry extends EventEmitter {
   private readonly conflicts = new Map<string, AccountView['conflict']>()
   /** FIFO lock serialising use of a machine-wide credential slot. */
   private slotChain: Promise<void> = Promise.resolve()
+  private readonly passphraseRequests = new Map<string, Promise<string>>()
 
   /* ---------------- accessors ---------------- */
 
@@ -443,7 +444,22 @@ export class AccountRegistry extends EventEmitter {
 
     // In memory the value is plaintext - `SettingsStore.load()` decrypts on the
     // way in and `persist()` re-encrypts on the way out.
-    if (profile.passphrase !== '') return profile.passphrase
+    const current = this.get(profile.id)
+    if (!current) throw new AccountError('No account is selected', 'profile-required')
+    if (current.passphrase !== '') return current.passphrase
+
+    const pending = this.passphraseRequests.get(profile.id)
+    if (pending) return pending
+    const request = this.generatePassphraseFor(current)
+    this.passphraseRequests.set(profile.id, request)
+    try {
+      return await request
+    } finally {
+      this.passphraseRequests.delete(profile.id)
+    }
+  }
+
+  private async generatePassphraseFor(profile: AccountProfile): Promise<string> {
 
     // A passphrase only exists to unlock ipatool's own encrypted record, so the
     // only case that cannot be recovered is a record already written with a value
@@ -460,6 +476,10 @@ export class AccountRegistry extends EventEmitter {
 
     const generated = await settingsStore.generateAccountPassphrase()
     if (generated === '') return ''
+    // Another lease may have held an older profile object across an await.
+    const current = this.get(profile.id)
+    if (!current) throw new AccountError('No account is selected', 'profile-required')
+    if (current.passphrase !== '') return current.passphrase
     const accounts = this.list().map((account) =>
       account.id === profile.id ? { ...account, passphrase: generated } : account
     )
