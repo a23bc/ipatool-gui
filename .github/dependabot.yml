@@ -6,7 +6,7 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
-      # Keep the transitive toolchain (electron-builder deps) in one PR.
+      # Keep the build/test toolchain and its Vite/Tailwind plugins compatible.
       dev-tooling:
         patterns:
           - 'electron*'
@@ -14,6 +14,17 @@ updates:
           - 'vite*'
           - 'vitest'
           - '@vitest/*'
+          - '@vitejs/*'
+          - '@tailwindcss/*'
+          - 'tailwindcss'
+          - 'jsdom'
+    # eslint-plugin-react 7 still requires ESLint 9. Upgrade the linter and
+    # its recommended rules together once that plugin supports ESLint 10.
+    ignore:
+      - dependency-name: eslint
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@eslint/js'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:

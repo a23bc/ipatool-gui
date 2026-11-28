@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import path from 'node:path'
 
+// Keep this config explicitly ESM without changing Electron's CJS entry point.
 const root = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({

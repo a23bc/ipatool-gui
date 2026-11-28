@@ -16,7 +16,6 @@ import { describe, expect, it } from 'vitest'
 const cssPath = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
-  '..',
   'src',
   'renderer',
   'src',

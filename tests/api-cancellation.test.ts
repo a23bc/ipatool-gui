@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RunOutcome } from '@main/runner'
+import type { RunOptions, RunOutcome } from '@main/runner'
 
 const state = vi.hoisted(() => ({
   engine: null as Promise<string> | null,
@@ -31,14 +31,22 @@ vi.mock('@main/accounts', () => ({
   },
 }))
 vi.mock('@main/runner', () => ({
-  startProcess: vi.fn(() => ({
-    kill: state.kill,
-    promise: state.outcome
-      ? Promise.resolve(state.outcome)
-      : new Promise<RunOutcome>((resolve) => {
-          state.finish = resolve
-        }),
-  })),
+  startProcess: vi.fn((_binary: string, options: RunOptions) => {
+    for (const stream of ['stdout', 'stderr'] as const) {
+      for (const line of (state.outcome?.[stream] ?? '').split('\n').filter(Boolean)) {
+        options.onLine?.(line, stream, false)
+        options.onChunk?.(line, stream)
+      }
+    }
+    return {
+      kill: state.kill,
+      promise: state.outcome
+        ? Promise.resolve(state.outcome)
+        : new Promise<RunOutcome>((resolve) => {
+            state.finish = resolve
+          }),
+    }
+  }),
 }))
 
 import { IpatoolApi } from '@main/api'
@@ -73,6 +81,141 @@ beforeEach(() => {
 })
 afterEach(() => {
   taskRegistry.clear()
+})
+
+function payload(value: Record<string, unknown>): void {
+  state.outcome = outcome({ stdout: JSON.stringify({ level: 'info', success: true, ...value }) })
+}
+
+describe('typed API results and error propagation', () => {
+  it('normalizes app search results and uses the server count when present', async () => {
+    const api = new IpatoolApi()
+    const app = { id: 42, bundleID: 'com.example.app', name: 'App', version: '1', price: 0 }
+    payload({ apps: [app] })
+    expect(await api.search('app')).toEqual({ count: 1, apps: [app] })
+    payload({ apps: [app], count: 12 })
+    expect(await api.search('app', 20, 'iphone')).toEqual({ count: 12, apps: [app] })
+  })
+
+  it('returns version IDs and falls back to the requested metadata identifier', async () => {
+    const api = new IpatoolApi()
+    payload({
+      bundleID: 'com.example.app',
+      externalVersionIdentifiers: ['1', '2'],
+      latestExternalVersionID: '2',
+    })
+    expect(await api.listVersions({ appId: 42 })).toMatchObject({
+      externalVersionIdentifiers: ['1', '2'],
+      latestExternalVersionID: '2',
+    })
+    payload({ displayVersion: '1.0' })
+    expect(await api.getVersionMetadata({ appId: 42 }, '1')).toEqual({
+      externalVersionID: '1',
+      displayVersion: '1.0',
+      releaseDate: undefined,
+    })
+    payload({ externalVersionID: '2', displayVersion: '2.0', releaseDate: '2026-01-01' })
+    expect(await api.getVersionMetadata({ appId: 42 }, '1', 'ipad')).toMatchObject({
+      externalVersionID: '2',
+      releaseDate: '2026-01-01',
+    })
+    payload({ externalVersionIdentifiers: [] })
+    expect(await api.listVersions({ bundleID: 'com.example.app' }, 'macos')).toMatchObject({
+      latestExternalVersionID: undefined,
+    })
+  })
+
+  it('keeps server pagination metadata and supplies missing page defaults', async () => {
+    const api = new IpatoolApi()
+    payload({ apps: [] })
+    expect(await api.listPurchases()).toEqual({ apps: [], count: 0, totalCount: 0, page: 1 })
+    payload({ apps: [], count: 4, totalCount: 20, page: 3 })
+    expect(await api.listPurchases(3, 50, 'iphone')).toMatchObject({
+      count: 4,
+      totalCount: 20,
+      page: 3,
+    })
+    payload({ alreadyOwned: true })
+    expect(await api.purchase({ appId: 42 })).toEqual({ alreadyOwned: true })
+    payload({})
+    expect(await api.purchase({ appId: 42 }, 'iphone')).toEqual({ alreadyOwned: false })
+  })
+
+  it('distinguishes a signed-in identity from an unavailable session and revokes successfully', async () => {
+    const api = new IpatoolApi()
+    payload({ name: 'Me', email: 'me@example.com' })
+    expect(await api.accountInfo('a1234567')).toEqual({ name: 'Me', email: 'me@example.com' })
+    expect(await api.accountInfoOrNull()).toEqual({ name: 'Me', email: 'me@example.com' })
+    expect(await api.revoke('a1234567')).toEqual({ revoked: true })
+    state.outcome = outcome({ code: 1, stderr: 'not signed in' })
+    expect(await api.accountInfoOrNull()).toBeNull()
+  })
+
+  it('returns successful login identities with the submitted email as a fallback', async () => {
+    const api = new IpatoolApi()
+    payload({ name: 'Me', email: 'server@example.com' })
+    expect(await api.login('me@example.com', 'password', '123456')).toMatchObject({
+      status: 'ok',
+      account: { email: 'server@example.com' },
+    })
+    payload({ name: 'Me' })
+    expect(await api.login('me@example.com', 'password')).toMatchObject({
+      status: 'ok',
+      account: { email: 'me@example.com' },
+    })
+  })
+
+  it('recognizes 2FA even when upstream exits zero and handles unstructured login failures', async () => {
+    const api = new IpatoolApi()
+    state.outcome = outcome({ stdout: '2FA code is required' })
+    expect(await api.login('me@example.com', 'password')).toMatchObject({ status: 'needs-2fa' })
+    state.outcome = outcome({ code: 1, stdout: '' })
+    expect(await api.login('me@example.com', 'password')).toMatchObject({
+      status: 'error',
+      message: 'ipatool exited with code 1',
+    })
+    state.outcome = outcome({ code: 1, stderr: 'unexpected response' })
+    expect(await api.login('me@example.com', 'password')).toMatchObject({
+      status: 'error',
+      message: expect.stringContaining('unexpected response'),
+    })
+    state.outcome = outcome({
+      code: 1,
+      stdout: JSON.stringify({ level: 'error', error: 'invalid credentials' }),
+    })
+    expect(await api.login('me@example.com', 'password')).toMatchObject({ account: null })
+  })
+
+  it('reports timeouts as structured login failures and always releases the account', async () => {
+    state.outcome = outcome({ timedOut: true, killed: true, code: null })
+    expect(await new IpatoolApi().login('me@example.com', 'password')).toMatchObject({
+      status: 'error',
+      message: 'ipatool timed out',
+    })
+    expect(state.release).toHaveBeenCalledTimes(1)
+    state.engine = Promise.reject(new Error('engine unavailable'))
+    await expect(new IpatoolApi().login('me@example.com', 'password')).rejects.toThrow(
+      'engine unavailable',
+    )
+  })
+
+  it.each(['debug', 'warn', 'info', 'trace', 'error'])(
+    'preserves %s task logs and raw output',
+    async (level) => {
+      state.outcome = outcome({
+        stdout: JSON.stringify({ level, message: 'log entry' }),
+        stderr: 'diagnostic',
+      })
+      const api = new IpatoolApi()
+      expect(await api.runRaw(['search', 'app'])).toContain('diagnostic')
+      expect(taskRegistry.list()[0]?.lines).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ text: expect.stringContaining('log entry') }),
+        ]),
+      )
+      api.cancelTask('missing')
+    },
+  )
 })
 
 describe('download startup cancellation', () => {
