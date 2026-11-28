@@ -14,6 +14,8 @@ export function EngineRouting({ releases }: { releases: EngineRelease[] }): Reac
   const toast = useUiStore((state) => state.toast)
   const [statuses, setStatuses] = useState<Record<string, EngineStatus>>({})
   const [busy, setBusy] = useState<Record<string, boolean>>({})
+  const [restoring, setRestoring] = useState(false)
+  const hasOverrides = ENGINE_MODULES.some((module) => settings.moduleEngines[module] !== '')
   const selectionsKey = JSON.stringify([settings.defaultEngine, settings.moduleEngines])
 
   useEffect(() => {
@@ -32,6 +34,19 @@ export function EngineRouting({ releases }: { releases: EngineRelease[] }): Reac
       unsubscribe()
     }
   }, [selectionsKey])
+
+  const restoreDefaults = async (): Promise<void> => {
+    if (restoring || !hasOverrides) return
+    setRestoring(true)
+    try {
+      await update({ moduleEngines: { search: '', purchases: '', versions: '', download: '' } })
+      toast({ kind: 'success', message: t('settings.routing.restored') })
+    } catch (error) {
+      toast({ kind: 'error', message: String(error) })
+    } finally {
+      setRestoring(false)
+    }
+  }
 
   const prepare = async (selection: string): Promise<void> => {
     setBusy((current) => ({ ...current, [selection]: true }))
@@ -87,6 +102,7 @@ export function EngineRouting({ releases }: { releases: EngineRelease[] }): Reac
             menuMinWidth={240}
             ariaLabel={label}
             value={selected}
+            disabled={restoring}
             options={[
               {
                 value: '',
@@ -113,7 +129,7 @@ export function EngineRouting({ releases }: { releases: EngineRelease[] }): Reac
             <button
               type="button"
               className="btn h-[30px]"
-              disabled={pending}
+              disabled={pending || restoring}
               onClick={() => void prepare(effective)}
             >
               {pending ? <Spinner size={12} /> : null}
@@ -172,8 +188,22 @@ export function EngineRouting({ releases }: { releases: EngineRelease[] }): Reac
       <div className="border-t" style={{ borderColor: 'var(--border)' }}>
         {row('default')}
         {ENGINE_MODULES.map(row)}
-        <div className="px-4 py-3 text-[11.5px] leading-relaxed faint">
-          {t('settings.routing.help')}
+        <div className="px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-[200px] flex-1 text-[11.5px] leading-relaxed dim">
+              {t('settings.routing.restoreHelp')}
+            </p>
+            <button
+              type="button"
+              className="btn shrink-0"
+              disabled={restoring || !hasOverrides}
+              onClick={() => void restoreDefaults()}
+            >
+              {restoring ? <Spinner size={13} /> : <Icon name="refresh" size={13} />}
+              {t('settings.routing.restoreDefaults')}
+            </button>
+          </div>
+          <p className="mt-3 text-[11.5px] leading-relaxed faint">{t('settings.routing.help')}</p>
         </div>
       </div>
     </details>

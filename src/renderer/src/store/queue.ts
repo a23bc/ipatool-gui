@@ -24,7 +24,7 @@ const EMPTY_STATS: QueueStats = {
   error: 0,
   canceled: 0,
   bytesReceived: 0,
-  bytesTotal: 0
+  bytesTotal: 0,
 }
 
 export interface QueueState {
@@ -43,13 +43,32 @@ export interface QueueState {
   setConcurrency: (value: number) => Promise<void>
   deletePartial: (id: string) => Promise<boolean>
   importList: () => Promise<number>
-  pauseAll: () => void
-  resumeAll: () => void
+  pauseAll: () => Promise<void>
+  resumeAll: () => Promise<void>
+  retryFailed: () => Promise<void>
   openFolder: (item?: QueueItem) => void
 }
 
 let subscriptionsActive = false
 let disposers: Array<() => void> = []
+
+async function controlItems(items: QueueItem[], action: QueueAction): Promise<void> {
+  const results = await Promise.allSettled(
+    items.map((item) => window.api.controlQueue(item.id, action)),
+  )
+  const failures = results.filter((result) => result.status === 'rejected')
+  if (failures.length) {
+    useUiStore.getState().toast({
+      kind: 'error',
+      message: useAppStore.getState().t('downloads.bulkFailed', { n: failures.length }),
+      detail: String(failures[0]?.reason),
+    })
+  }
+}
+
+function publishProgress(items: QueueItem[]): void {
+  for (const item of items) progressBus.publish(item.id, item.progress)
+}
 
 /** Detaches the queue's IPC listeners (HMR teardown / unit tests). */
 export function disposeQueueStore(): void {
@@ -78,86 +97,96 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
     }
 
     const snapshot = await window.api.getQueue()
+    publishProgress(snapshot.items)
     set({
       items: snapshot.items,
       stats: computeStats(snapshot.items),
       concurrency: snapshot.concurrency,
       active: snapshot.active,
-      initialised: true
+      initialised: true,
     })
   },
 
   /** Installs the queue's IPC listeners exactly once. */
   registerSubscriptions() {
-
-    disposers.push(window.api.on('queue:snapshot', (next) => {
-      const merged = mergeSnapshot(get().items, next.items)
-      set({
-        items: merged.items,
-        stats: computeStats(merged.items),
-        concurrency: next.concurrency,
-        active: next.active
-      })
-
-      // Drop samples for items that are gone so the bus cannot grow forever.
-      if (merged.structureChanged) {
-        const alive = new Set(next.items.map((item) => item.id))
-        for (const previous of get().items) {
-          if (!alive.has(previous.id)) progressBus.forget(previous.id)
-        }
-      }
-    }))
-
-    disposers.push(window.api.on('queue:progress', (event) => {
-      progressBus.publish(event.id, {
-        received: event.received,
-        total: event.total,
-        percent: event.percent,
-        speed: event.speed,
-        etaSec: event.etaSec
-      })
-    }))
-
-    disposers.push(window.api.on('queue:item-finished', (item) => {
-      const { t } = useAppStore.getState()
-      if (item.state === 'done') {
-        useUiStore.getState().toast({
-          kind: 'success',
-          message: t('toast.downloadDone', { name: item.name }),
-          ...(item.outputPath
-            ? {
-                actionLabel: t('downloads.action.reveal'),
-                onAction: () => {
-                  void window.api.exists(item.outputPath as string).then((ok) => {
-                    if (!ok) {
-                      useUiStore.getState().toast({ kind: 'error', message: t('toast.fileMissing') })
-                      return
-                    }
-                    void window.api.reveal(item.outputPath as string)
-                  })
-                }
-              }
-            : {})
+    disposers.push(
+      window.api.on('queue:snapshot', (next) => {
+        const previous = get().items
+        const merged = mergeSnapshot(previous, next.items)
+        publishProgress(next.items)
+        set({
+          items: merged.items,
+          stats: computeStats(next.items),
+          concurrency: next.concurrency,
+          active: next.active,
         })
-      } else if (item.state === 'error') {
-        const detail = item.error?.message
-        if (isStoreReloginRequired(detail)) {
-          useUiStore.getState().toast({
-            kind: 'error',
-            message: t('toast.reloginRequired'),
-            detail: t('toast.reloginRequiredDetail'),
-            actionLabel: t('auth.signIn'),
-            onAction: () => useUiStore.getState().setAuthOpen(true)
-          })
-        } else {
-          useUiStore.getState().toast({
-            kind: 'error',
-            message: t('toast.downloadFailed', { name: item.name }),
-            detail
-          })
+
+        // Drop samples for items that are gone so the bus cannot grow forever.
+        if (merged.structureChanged) {
+          const alive = new Set(next.items.map((item) => item.id))
+          for (const item of previous) {
+            if (!alive.has(item.id)) progressBus.forget(item.id)
+          }
         }
-      }
-    }))
+      }),
+    )
+
+    disposers.push(
+      window.api.on('queue:progress', (event) => {
+        progressBus.publish(event.id, {
+          received: event.received,
+          total: event.total,
+          percent: event.percent,
+          speed: event.speed,
+          etaSec: event.etaSec,
+        })
+      }),
+    )
+
+    disposers.push(
+      window.api.on('queue:item-finished', (item) => {
+        const { t } = useAppStore.getState()
+        if (item.state === 'done') {
+          useUiStore.getState().toast({
+            kind: 'success',
+            message: t('toast.downloadDone', { name: item.name }),
+            ...(item.outputPath
+              ? {
+                  actionLabel: t('downloads.action.reveal'),
+                  onAction: () => {
+                    void window.api.exists(item.outputPath as string).then((ok) => {
+                      if (!ok) {
+                        useUiStore
+                          .getState()
+                          .toast({ kind: 'error', message: t('toast.fileMissing') })
+                        return
+                      }
+                      void window.api.reveal(item.outputPath as string)
+                    })
+                  },
+                }
+              : {}),
+          })
+        } else if (item.state === 'error') {
+          const detail = item.error?.message
+          if (isStoreReloginRequired(detail)) {
+            useUiStore.getState().toast({
+              kind: 'error',
+              message: t('toast.reloginRequired'),
+              detail: t('toast.reloginRequiredDetail'),
+              actionLabel: t('auth.signIn'),
+              onAction: () => useUiStore.getState().setAuthOpen(true),
+            })
+          } else {
+            useUiStore.getState().toast({
+              kind: 'error',
+              message: t('toast.downloadFailed', { name: item.name }),
+              detail,
+            })
+          }
+        }
+      }),
+    )
   },
 
   async enqueue(requests) {
@@ -171,7 +200,7 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
           ? t('search.enqueue.success')
           : t('search.enqueue.many', { n: ids.length }),
       actionLabel: t('nav.downloads'),
-      onAction: () => useUiStore.getState().setView('downloads')
+      onAction: () => useUiStore.getState().setView('downloads'),
     })
     return ids
   },
@@ -207,25 +236,32 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
       .toast(
         count > 0
           ? { kind: 'success', message: t('toast.imported', { n: count }) }
-          : { kind: 'warn', message: t('toast.importEmpty') }
+          : { kind: 'warn', message: t('toast.importEmpty') },
       )
     return count
   },
 
-  pauseAll() {
-    for (const item of get().items) {
-      if (item.state === 'running' || item.state === 'queued' || item.state === 'waiting') {
-        void window.api.controlQueue(item.id, 'pause')
-      }
-    }
+  async pauseAll() {
+    // Pause pending entries before releasing occupied slots.
+    const items = get().items.filter((item) =>
+      ['queued', 'running', 'waiting'].includes(item.state),
+    )
+    items.sort((a, b) => Number(a.state !== 'queued') - Number(b.state !== 'queued'))
+    await controlItems(items, 'pause')
   },
 
-  resumeAll() {
-    for (const item of get().items) {
-      if (item.state === 'paused' || item.state === 'error') {
-        void window.api.controlQueue(item.id, 'resume')
-      }
-    }
+  async resumeAll() {
+    await controlItems(
+      get().items.filter((item) => item.state === 'paused'),
+      'resume',
+    )
+  },
+
+  async retryFailed() {
+    await controlItems(
+      get().items.filter((item) => item.state === 'error'),
+      'retry',
+    )
   },
 
   openFolder(item) {
@@ -248,5 +284,5 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
         useUiStore.getState().toast({ kind: 'error', message: String(error) })
       })
     }
-  }
+  },
 }))

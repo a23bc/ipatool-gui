@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings, EngineStatus } from '@shared/types'
 import { EngineRouting } from '@renderer/components/EngineRouting'
 import { useAppStore } from '@renderer/store/app'
+import { useUiStore } from '@renderer/store/ui'
 import { createTranslator } from '@renderer/i18n'
 
 let root: Root
@@ -41,6 +42,7 @@ beforeEach(() => {
     },
   })
   useAppStore.setState({ settings, locale: 'en-US', t: createTranslator('en-US') })
+  useUiStore.setState({ toasts: [] })
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -63,7 +65,86 @@ async function select(row: number, text: string): Promise<void> {
   await act(async () => option!.click())
 }
 
+function restoreButton(): HTMLButtonElement {
+  const button = [...container.querySelectorAll('button')].find(
+    (node) => node.textContent === 'Restore module defaults',
+  )
+  expect(button).toBeDefined()
+  return button!
+}
+
 describe('engine routing settings', () => {
+  it('disables restoring when every module already follows the default engine', async () => {
+    settings = { ...settings, defaultEngine: 'nightly' }
+    useAppStore.setState({ settings })
+    await render()
+    expect(restoreButton().disabled).toBe(true)
+    await act(async () => restoreButton().click())
+    expect(saved).toEqual([])
+    expect(settings.defaultEngine).toBe('nightly')
+  })
+
+  it('restores all module overrides in one save while preserving the default and other settings', async () => {
+    settings = {
+      ...settings,
+      defaultEngine: '2.8.1',
+      ipatoolPath: '/custom/ipatool',
+      moduleEngines: {
+        search: 'nightly',
+        purchases: '2.8.0',
+        versions: '2.8.1',
+        download: 'nightly',
+      },
+    }
+    const previous = settings
+    useAppStore.setState({ settings })
+    await render()
+    expect(restoreButton().disabled).toBe(false)
+    await act(async () => restoreButton().click())
+    const defaults = { search: '', purchases: '', versions: '', download: '' }
+    expect(saved).toEqual([{ moduleEngines: defaults }])
+    expect(settings).toEqual({ ...previous, moduleEngines: defaults })
+    expect(
+      [...container.querySelectorAll('[role="combobox"]')].slice(1).map((node) => node.textContent),
+    ).toEqual(Array(4).fill('Follow default engine'))
+    expect(prepare).not.toHaveBeenCalled()
+    expect(restoreButton().disabled).toBe(true)
+    expect(useUiStore.getState().toasts.at(-1)).toMatchObject({
+      kind: 'success',
+      message: 'All modules now follow the default engine',
+    })
+  })
+
+  it('locks controls while restoring and keeps selections on a failed save', async () => {
+    settings = { ...settings, moduleEngines: { ...settings.moduleEngines, download: 'nightly' } }
+    useAppStore.setState({ settings })
+    let fail!: (reason: Error) => void
+    const save = vi.spyOn(window.api, 'updateSettings').mockImplementationOnce(
+      () =>
+        new Promise<Settings>((_resolve, reject) => {
+          fail = reject
+        }),
+    )
+    await render()
+    await act(async () => restoreButton().click())
+    expect(restoreButton().disabled).toBe(true)
+    expect(
+      [...container.querySelectorAll<HTMLButtonElement>('[role="combobox"]')].every(
+        (node) => node.disabled,
+      ),
+    ).toBe(true)
+    await act(async () => restoreButton().click())
+    expect(save).toHaveBeenCalledTimes(1)
+    await act(async () => fail(new Error('Could not save settings')))
+    expect(settings.moduleEngines.download).toBe('nightly')
+    expect(restoreButton().disabled).toBe(false)
+    expect(useUiStore.getState().toasts.at(-1)).toMatchObject({
+      kind: 'error',
+      message: 'Error: Could not save settings',
+    })
+    save.mockRestore()
+  })
+
   it('starts collapsed and only offers preparation for explicitly selected engines', async () => {
     settings = { ...settings, defaultEngine: 'nightly' }
     useAppStore.setState({ settings })
@@ -73,9 +154,11 @@ describe('engine routing settings', () => {
     await act(async () => container.querySelector('summary')!.click())
     expect(disclosure.open).toBe(true)
     expect(container.querySelectorAll('[role="combobox"]')).toHaveLength(5)
-    expect([...container.querySelectorAll('button')].filter((button) =>
-      button.textContent?.includes('Get latest Nightly'),
-    )).toHaveLength(1)
+    expect(
+      [...container.querySelectorAll('button')].filter((button) =>
+        button.textContent?.includes('Get latest Nightly'),
+      ),
+    ).toHaveLength(1)
     expect(saved).toEqual([])
   })
 

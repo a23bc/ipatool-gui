@@ -1,99 +1,75 @@
 import { memo, useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
-import type { QueueState } from '@shared/types'
+import type { QueueProgress, QueueState } from '@shared/types'
 import { clampPercent, formatBytes, formatEta, formatSpeed } from '@shared/format'
 import { progressBus } from '@renderer/lib/progressBus'
+import { useAppStore } from '@renderer/store/app'
 
 export interface ProgressBarProps {
   itemId: string
   state: QueueState
-  /** Renders the byte/speed/ETA text next to the bar. */
+  initialProgress: QueueProgress
   showText?: boolean
   className?: string
 }
 
-/**
- * Download progress bar.
- *
- * Deliberately *not* driven by React state. The bar subscribes to `progressBus`
- * and writes `transform: scaleX()` plus one `textContent` directly to the DOM,
- * so a 10 Hz stream of updates costs a paint rather than a re-render of the
- * whole queue. React only touches this component when the item's state changes.
- */
+/** Progress updates bypass React; the snapshot seeds restored/remounted rows. */
 export const ProgressBar = memo(function ProgressBar({
   itemId,
   state,
+  initialProgress,
   showText = true,
-  className = ''
+  className = '',
 }: ProgressBarProps): ReactNode {
+  const t = useAppStore((store) => store.t)
   const trackRef = useRef<HTMLDivElement>(null)
   const fillRef = useRef<HTMLDivElement>(null)
   const textRef = useRef<HTMLSpanElement>(null)
-  const indeterminate = useRef<boolean | null>(null)
-
   const busy = state === 'running' || state === 'waiting'
 
   useEffect(() => {
-    const setIndeterminate = (value: boolean): void => {
-      if (indeterminate.current === value) return
-      indeterminate.current = value
-      trackRef.current?.classList.toggle('progress-indeterminate', value)
-    }
-
-    return progressBus.subscribe(itemId, (progress) => {
-      const fill = fillRef.current
-      if (fill) {
-        if (progress.percent == null || progress.total == null) {
-          // Total size is unknown until ipatool's bar renders it once; only
-          // animate indeterminately while actually transferring.
-          setIndeterminate(busy)
-          if (!busy) fill.style.transform = 'scaleX(0)'
-        } else {
-          setIndeterminate(false)
-          fill.style.transform = `scaleX(${(clampPercent(progress.percent) / 100).toFixed(4)})`
-        }
+    const render = (progress: QueueProgress): void => {
+      const percent = progress.percent == null ? null : clampPercent(progress.percent)
+      const unknown = percent == null || progress.total == null
+      const track = trackRef.current
+      track?.classList.toggle('progress-indeterminate', unknown && busy)
+      if (unknown) track?.removeAttribute('aria-valuenow')
+      else track?.setAttribute('aria-valuenow', String(percent))
+      if (fillRef.current) {
+        fillRef.current.style.transform =
+          'scaleX(' + (unknown ? 0 : ((percent ?? 0) / 100).toFixed(4)) + ')'
       }
-
-      const text = textRef.current
-      if (text && showText) {
-        const parts: string[] = [formatBytes(progress.received)]
-        if (progress.total) parts.push(`/ ${formatBytes(progress.total)}`)
-        if (progress.speed > 0 && busy) parts.push(formatSpeed(progress.speed))
-        if (progress.etaSec != null && busy) parts.push(`· ${formatEta(progress.etaSec)}`)
-        const next = parts.join(' ')
-        // Avoid a needless text-node write, which would invalidate layout.
-        if (text.textContent !== next) text.textContent = next
+      const bytes = progress.total
+        ? formatBytes(progress.received) + ' / ' + formatBytes(progress.total)
+        : formatBytes(progress.received)
+      const parts = percent == null ? [bytes] : [Math.floor(percent) + '%', bytes]
+      if (progress.speed > 0 && busy) parts.push(formatSpeed(progress.speed))
+      if (progress.etaSec != null && busy) {
+        parts.push(t('downloads.progress.remaining', { eta: formatEta(progress.etaSec) }))
       }
-    })
-  }, [itemId, showText, busy])
-
-  // State-driven styling changes rarely, so let React own it.
-  useEffect(() => {
-    const track = trackRef.current
-    if (!track) return
-    track.classList.toggle('progress-done', state === 'done')
-    track.classList.toggle('progress-error', state === 'error')
-    if (state === 'done' && fillRef.current) fillRef.current.style.transform = 'scaleX(1)'
-    if (state === 'queued') {
-      indeterminate.current = false
-      track.classList.remove('progress-indeterminate')
+      const next = parts.join(' · ')
+      track?.setAttribute('aria-valuetext', next)
+      if (showText && textRef.current && textRef.current.textContent !== next) {
+        textRef.current.textContent = next
+      }
     }
-  }, [state])
+    render(initialProgress)
+    return progressBus.subscribe(itemId, render)
+  }, [itemId, initialProgress, state, showText, busy, t])
 
   return (
-    <div className={`flex min-w-0 flex-1 items-center gap-2 ${className}`}>
-      <div ref={trackRef} className="progress">
+    <div className={'download-progress ' + className}>
+      <div
+        ref={trackRef}
+        className="progress"
+        role="progressbar"
+        aria-label={t('downloads.progress.label')}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
         <div ref={fillRef} className="progress-fill" />
       </div>
-      {showText ? (
-        <span
-          ref={textRef}
-          className="mono shrink-0 truncate tabular-nums faint"
-          style={{ width: 210, textAlign: 'right' }}
-        >
-          {formatBytes(0)}
-        </span>
-      ) : null}
+      {showText ? <span ref={textRef} className="mono tabular-nums dim" /> : null}
     </div>
   )
 })

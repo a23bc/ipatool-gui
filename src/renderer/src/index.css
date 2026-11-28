@@ -496,6 +496,129 @@ body {
 
 /* Progress bar. The fill width is written directly to the element by the
    progress bus, so a 10 Hz update never triggers a React render. */
+.downloads-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 12px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border);
+}
+.download-directory {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.download-directory svg { flex-shrink: 0; }
+.download-directory:hover { color: var(--accent); }
+.downloads-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.download-filters, .download-bulk-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.download-bulk-actions { margin-left: auto; }
+.download-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.download-filter:hover { background: var(--row-hover); }
+.download-filter[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--border);
+}
+.download-filter > span { opacity: 0.8; }
+.download-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  height: 100%;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.download-row:hover { background: var(--row-hover); }
+.download-row-content {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+.download-metadata, .download-file {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+}
+.download-metadata > span { min-width: 0; }
+.download-metadata > span:last-child:not(:first-child) { max-width: 45%; }
+.download-metadata svg { display: inline; margin-right: 4px; vertical-align: -1px; }
+.download-row-actions { display: flex; align-items: center; gap: 3px; }
+.download-row-actions .btn { font-size: 11.5px; }
+.download-error {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.download-error > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  line-height: 15px;
+}
+.download-error-summary { color: var(--danger); font-size: 11.5px; }
+.download-error-hint { color: var(--text-dim); font-size: 11px; }
+.download-error:hover .download-error-summary { text-decoration: underline; }
+.download-progress { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
+.download-progress .progress { flex: none; min-width: 0; width: 100%; }
+.download-progress > span { font-size: 11px; line-height: 15px; }
+.download-details-fields { display: flex; flex-direction: column; gap: 10px; font-size: 12px; }
+.download-details-fields > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; }
+.download-details-fields dt { color: var(--text-dim); }
+.download-details-fields dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.download-error-details { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.download-error-details h3 { color: var(--danger); overflow-wrap: anywhere; }
+.download-error-details pre { max-height: 180px; overflow: auto; user-select: text; overflow-wrap: anywhere; }
+
 .progress {
   position: relative;
   height: 5px;
