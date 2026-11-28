@@ -70,7 +70,7 @@ export function EngineSetup(): ReactNode {
         }
       ])
       if (!picked) return
-      await updateSettings({ ipatoolPath: picked, autoInstallEngine: false })
+      await updateSettings({ ipatoolPath: picked, defaultEngine: '', autoInstallEngine: false })
       const status = await detectEngine(true)
       if (engineReady(status)) {
         setDismissed(true)

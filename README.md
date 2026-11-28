@@ -90,6 +90,16 @@ AppImage (with a `.zsync` sidecar for AppImageUpdate) and deb packages for x64 /
 2. **Sign in with your Apple ID** (e-mail or phone number). Enter the 2FA code in-app if prompted.
 3. **Search** for an app → open details / versions → **Download**. Items enter the queue where you can pause, resume, and retry.
 
+### Choose an engine per module (unreleased)
+
+> Available in development builds only. This feature has not been included in a stable GUI release.
+
+Open **Settings → ipatool engine → Engine versions by module** and expand the section to choose a default engine and separate overrides for search, purchased apps, version history / metadata, and downloads / licences. Modules initially follow the default; sign-in and account operations always use the default. Choose “Auto-detect / custom path” to keep using an existing custom or system binary.
+
+The picker includes official releases and **Nightly (experimental)**, built from upstream majd/ipatool main in the public [a23bc/ipatool-nightly](https://github.com/a23bc/ipatool-nightly) repository. Installed nightlies show their full version, source commit and build time. Use “Get latest Nightly” to update explicitly. Missing selections install on first use when automatic installation is enabled; otherwise install them first with the adjacent button.
+
+Builds are cached separately under engines/ in the user data directory. Running tasks keep their original executable. Engine versions share account sessions; selecting another version does not isolate sign-in state or guarantee that an upstream bug is fixed.
+
 ### Network tip
 
 On some networks, Apple purchase/download endpoints (e.g. `p47-buy.itunes.apple.com`)

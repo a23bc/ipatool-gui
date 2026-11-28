@@ -27,7 +27,8 @@ import type { QueueAction, SessionCheck } from '../shared/ipc'
 import { IPC } from '../shared/ipc'
 import { quoteCommand } from '../shared/format'
 import { redactArgs } from '../shared/redact'
-import { isInsideRoot as sharedIsInsideRoot, safeCountryCode, safeVersionString } from '../shared/validate'
+import { isInsideRoot as sharedIsInsideRoot, safeCountryCode } from '../shared/validate'
+import { safeEngineSelection } from '../shared/engine'
 import { parseImportList } from '../shared/import'
 import { notificationCopy } from '../shared/notifications'
 import { expandUserPath } from './paths'
@@ -199,11 +200,19 @@ export function registerIpc(): void {
 
   // Side effects (theme, log cap, broadcast) come from the store's change event,
   // registered once in index.ts - calling applySettings here too would double-fire.
-  ipcMain.handle(IPC.SettingsUpdate, (_event, patch: Partial<Settings>) =>
-    settingsStore.update(patch ?? {})
-  )
+  ipcMain.handle(IPC.SettingsUpdate, (_event, patch: Partial<Settings>) => {
+    const next = settingsStore.update(patch ?? {})
+    if (patch && (patch.defaultEngine !== undefined || patch.ipatoolPath !== undefined)) {
+      void engineManager.detect(true).catch(() => undefined)
+    }
+    return next
+  })
 
-  ipcMain.handle(IPC.SettingsReset, () => settingsStore.reset())
+  ipcMain.handle(IPC.SettingsReset, () => {
+    const next = settingsStore.reset()
+    void engineManager.detect(true).catch(() => undefined)
+    return next
+  })
 
   /* ---------------------------------------------------------------- *
    * engine
@@ -216,7 +225,7 @@ export function registerIpc(): void {
     // file name beside the managed binary, so only a real version shape is
     // accepted. An empty string still means "resolve the newest release".
     const requested = version === undefined || version === null ? '' : String(version)
-    if (requested.trim() !== '' && safeVersionString(requested) === '') {
+    if (requested.trim() !== '' && safeEngineSelection(requested) === '') {
       return Promise.resolve(
         engineManager.state.state === 'error'
           ? engineManager.state
@@ -228,7 +237,13 @@ export function registerIpc(): void {
             }
       )
     }
-    return engineManager.install(safeVersionString(requested), force === true)
+    return engineManager.install(version === undefined ? undefined : safeEngineSelection(requested), force === true)
+  })
+  ipcMain.handle(IPC.EngineSelections, () => engineManager.selectionStatuses())
+  ipcMain.handle(IPC.EnginePrepare, (_event, selection: unknown, refresh?: boolean) => {
+    const requested = safeEngineSelection(selection)
+    if (requested === '') throw new Error('Invalid engine selection')
+    return engineManager.prepareSelection(requested, refresh === true)
   })
   ipcMain.handle(IPC.EngineUninstall, () => engineManager.uninstall())
   ipcMain.handle(IPC.EngineReleases, () =>
@@ -629,6 +644,9 @@ export function registerEventForwarding(): void {
 
   engineManager.on('status', (status: EngineStatus) => {
     broadcast('engine:status', status)
+  })
+  engineManager.on('selection-status', (payload: { selection: string; status: EngineStatus }) => {
+    broadcast('engine:selection-status', payload)
   })
 
   downloadQueue.on('snapshot', (snapshot) => broadcast('queue:snapshot', snapshot))

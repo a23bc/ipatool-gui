@@ -8,6 +8,7 @@ import { useUiStore } from '@renderer/store/ui'
 import { Icon, Spinner } from '@renderer/components/Icon'
 import { PlatformSelect } from '@renderer/components/Badges'
 import { Select } from '@renderer/components/Select'
+import { EngineRouting } from '@renderer/components/EngineRouting'
 import { Choice, Field, NumberInput, Section, TextInput, Toggle } from '@renderer/components/SettingsControls'
 
 // Keyed by the exact source union so lookups stay total (no `| undefined`).
@@ -115,30 +116,39 @@ export function SettingsView(): ReactNode {
       <div className="mx-auto flex max-w-[760px] flex-col gap-4 px-5 py-5">
         {/* ---------------- engine ---------------- */}
         <Section title={t('settings.section.engine')}>
-          <Field label={t('settings.engine.status')}>
-            <div className="flex items-center gap-2">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{
-                  background: engineReady(engine)
-                    ? engineUpdate?.hasUpdate
-                      ? 'var(--warn)'
-                      : 'var(--success)'
-                    : engine.state === 'downloading'
-                      ? 'var(--warn)'
-                      : 'var(--danger)'
-                }}
-              />
-              {engine.version ? <span className="badge badge-accent">{engine.version}</span> : null}
-              <span className="mono min-w-0 flex-1 truncate text-[11px] dim" title={engine.path ?? undefined}>
-                {engineReady(engine)
-                  ? t('settings.engine.detected', {
-                      path: engine.path ?? '',
-                      source: engine.source ? t(SOURCE_KEY[engine.source]) : ''
-                    })
-                  : t('settings.engine.notDetected')}
-              </span>
-              <button type="button" className="btn h-[26px]" onClick={() => void redetect()} disabled={detecting}>
+          <Field label={t('settings.engine.status')} stacked>
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{
+                      background: engineReady(engine)
+                        ? engineUpdate?.hasUpdate
+                          ? 'var(--warn)'
+                          : 'var(--success)'
+                        : engine.state === 'downloading'
+                          ? 'var(--warn)'
+                          : 'var(--danger)'
+                    }}
+                  />
+                  <span className="text-[11.5px] dim">{t(`engine.state.${engine.state}`)}</span>
+                  {engine.version ? (
+                    <span className="badge badge-accent h-auto min-h-[19px] min-w-0 max-w-full break-all whitespace-normal">
+                      {engine.version}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mono break-all text-[11px] leading-relaxed dim" title={engine.path ?? undefined}>
+                  {engineReady(engine)
+                    ? t('settings.engine.detected', {
+                        path: engine.path ?? '',
+                        source: engine.source ? t(SOURCE_KEY[engine.source]) : ''
+                      })
+                    : t('settings.engine.notDetected')}
+                </p>
+              </div>
+              <button type="button" className="btn h-[26px] shrink-0" onClick={() => void redetect()} disabled={detecting}>
                 {detecting ? <Spinner size={12} /> : <Icon name="refresh" size={12} />}
                 {t('settings.engine.redetect')}
               </button>
@@ -169,6 +179,7 @@ export function SettingsView(): ReactNode {
                   onChange={(value) => void update({ engineVersion: value })}
                   options={[
                     { value: '', label: t('settings.engine.versionLatest') },
+                    { value: 'nightly', label: t('settings.routing.nightly') },
                     ...releases.map((release) => ({
                       value: release.version,
                       label: `${release.version}${release.prerelease ? ' (pre)' : ''}`
@@ -181,9 +192,10 @@ export function SettingsView(): ReactNode {
                 className={`btn h-[30px] ${engineUpdate?.hasUpdate ? 'btn-primary' : ''}`}
                 disabled={engine.state === 'downloading'}
                 onClick={() => {
-                  const target =
-                    engineUpdate?.hasUpdate && engineUpdate.latest ? engineUpdate.latest : settings.engineVersion
-                  if (engineUpdate?.hasUpdate && engineUpdate.latest) {
+                  const target = engineUpdate?.hasUpdate && engineUpdate.latest
+                    ? settings.defaultEngine === 'nightly' ? 'nightly' : engineUpdate.latest
+                    : settings.engineVersion
+                  if (engineUpdate?.hasUpdate && engineUpdate.latest && settings.defaultEngine !== 'nightly') {
                     // Keep the version picker in step with what we just installed.
                     void update({ engineVersion: engineUpdate.latest })
                   }
@@ -207,6 +219,8 @@ export function SettingsView(): ReactNode {
               </button>
             </div>
           </Field>
+
+          <EngineRouting releases={releases} />
 
           <Toggle
             checked={settings.autoCheckEngineUpdates}
@@ -265,7 +279,7 @@ export function SettingsView(): ReactNode {
             <button
               type="button"
               className="btn btn-danger h-[28px]"
-              disabled={engine.source !== 'managed'}
+              disabled={engine.source !== 'managed' || settings.defaultEngine !== ''}
               onClick={() => void uninstall()}
             >
               <Icon name="trash" size={13} />

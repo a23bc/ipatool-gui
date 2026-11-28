@@ -23,6 +23,8 @@ beforeEach(() => {
     configurable: true,
     value: {
       listEngineReleases: async () => ({ ok: true, data: [] }),
+      getEngineSelections: async () => ({}),
+      on: () => () => {},
       updateSettings: async (patch: Partial<Settings>) => {
         if (patch.keychainPassphrase !== undefined) saved.push(patch.keychainPassphrase)
         settings = { ...settings, ...patch }
@@ -61,6 +63,43 @@ async function typeValue(input: HTMLInputElement, value: string): Promise<void> 
 }
 
 describe('manual keyring passphrase editing', () => {
+  it('keeps module selection inside the engine section and preserves long engine details', async () => {
+    const version = '2.8.1-nightly.20261128.2.1+3b02b4c55576'
+    const enginePath = '/Application Support/IPATool GUI/engines/nightly/' + version + '/ipatool'
+    useAppStore.setState({ engine: {
+      state: 'ready', version, path: enginePath, source: 'managed',
+      message: null, code: null, download: null,
+    } })
+    await renderInput()
+    const section = container.querySelector('section')!
+    expect(section.querySelector('h3')?.textContent).toBe(useAppStore.getState().t('settings.section.engine'))
+    const disclosure = section.querySelector('details')!
+    expect(disclosure.open).toBe(false)
+    expect(disclosure.querySelector('summary')?.textContent).toContain(useAppStore.getState().t('settings.routing.title'))
+    expect([...section.querySelectorAll('[title]')].find((node) => node.getAttribute('title') === enginePath)?.textContent).toContain(enginePath)
+    expect(section.textContent).toContain(version)
+    expect([...section.querySelectorAll('button')].some((node) => node.textContent?.includes(useAppStore.getState().t('settings.engine.redetect')))).toBe(true)
+  })
+
+  it('honours an explicit stable installer choice while the default engine is nightly', async () => {
+    const installed: string[] = []
+    settings = { ...settings, defaultEngine: 'nightly', engineVersion: '2.8.0' }
+    useAppStore.setState({ settings, engineUpdate: null })
+    Object.assign(window.api, {
+      installEngine: async (version: string) => {
+        installed.push(version)
+        return { state: 'ready', path: '/engines/stable/2.8.0/ipatool', version, source: 'managed', message: null, code: null, download: null }
+      },
+      checkEngineUpdate: async () => ({ current: '2.8.0', latest: null, hasUpdate: false, error: null })
+    })
+    await renderInput()
+    const label = useAppStore.getState().t('engine.setup.install')
+    const button = [...container.querySelectorAll('button')].find((node) => node.textContent?.includes(label))
+    expect(button).toBeDefined()
+    await act(async () => button!.click())
+    expect(installed).toEqual(['2.8.0'])
+  })
+
   it('keeps all typed characters after each save returns a masked snapshot', async () => {
     const input = await renderInput()
     for (const character of 'abc') {

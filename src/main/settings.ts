@@ -16,6 +16,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import type { AccountProfile, CredentialStore, Settings } from '../shared/types'
+import { ENGINE_MODULES, safeEngineSelection } from '../shared/engine'
 
 const SETTINGS_FILE = 'settings.json'
 const ENCRYPTED_PREFIX = 'enc:v1:'
@@ -36,6 +37,8 @@ export function defaultSettings(): Settings {
     autoInstallEngine: true,
     autoCheckEngineUpdates: true,
     engineVersion: '',
+    defaultEngine: '',
+    moduleEngines: { search: '', purchases: '', versions: '', download: '' },
     githubMirror: '',
     downloadDir: defaultDownloadDir(),
     concurrency: 2,
@@ -112,6 +115,12 @@ export function normalizeSettings(input: unknown): Settings {
   }
 
   // Range guards - a bad value here would break the download pool or the UI.
+  out.defaultEngine = safeEngineSelection(out.defaultEngine)
+  const modules = raw.moduleEngines && typeof raw.moduleEngines === 'object'
+    ? raw.moduleEngines as Record<string, unknown> : {}
+  out.moduleEngines = { ...base.moduleEngines }
+  for (const module of ENGINE_MODULES) out.moduleEngines[module] = safeEngineSelection(modules[module])
+
   out.concurrency = Math.min(8, Math.max(1, Math.round(out.concurrency)))
   out.searchLimit = Math.min(200, Math.max(1, Math.round(out.searchLimit)))
   out.purchasesPageSize = Math.min(1000, Math.max(1, Math.round(out.purchasesPageSize)))

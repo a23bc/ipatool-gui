@@ -218,7 +218,7 @@ export class IpatoolApi {
   /** Runs one ipatool invocation end-to-end and returns its parsed output. */
   private async execute(options: ExecuteOptions): Promise<ExecuteResult> {
     options.signal?.throwIfAborted()
-    const binary = await engineManager.ensure()
+    const binary = await engineManager.ensure(options.kind, options.args)
     options.signal?.throwIfAborted()
     const settings = settingsStore.getInternal()
 
@@ -247,6 +247,7 @@ export class IpatoolApi {
       const textLines: string[] = []
 
       taskRegistry.system(taskId, `exec: ${handle.record.command}`, 'debug')
+      taskRegistry.system(taskId, `engine: ${binary}`, 'debug')
       taskRegistry.system(taskId, `account: ${lease.account.id} (${lease.account.email || 'not signed in'})`, 'debug')
       taskRegistry.system(taskId, `session dir: ${lease.env.XDG_STATE_HOME ?? '(ipatool default)'}`, 'debug')
 

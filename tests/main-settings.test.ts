@@ -68,6 +68,24 @@ describe('defaultSettings', () => {
 })
 
 describe('normalizeSettings', () => {
+  it('migrates existing engine preferences without changing the custom path or routing', () => {
+    const settings = normalizeSettings({ ipatoolPath: '/custom/ipatool', engineVersion: '2.8.0' })
+    expect(settings.ipatoolPath).toBe('/custom/ipatool')
+    expect(settings.engineVersion).toBe('2.8.0')
+    expect(settings.defaultEngine).toBe('')
+    expect(Object.values(settings.moduleEngines)).toEqual(['', '', '', ''])
+  })
+
+  it('validates each module selection independently and drops unknown modules', () => {
+    const settings = normalizeSettings({ defaultEngine: '../../bad', moduleEngines: {
+      search: '2.8.0', purchases: 'nightly', versions: '../2.8.1', download: 42, auth: 'nightly'
+    } })
+    expect(settings.defaultEngine).toBe('')
+    expect(settings.moduleEngines).toEqual({ search: '2.8.0', purchases: 'nightly', versions: '', download: '' })
+    expect(normalizeSettings({ defaultEngine: 'nightly' }).defaultEngine).toBe('nightly')
+    expect(normalizeSettings({ moduleEngines: null }).moduleEngines).toEqual(defaultSettings().moduleEngines)
+  })
+
   it('falls back to defaults for non-object input', () => {
     for (const bad of [null, undefined, 42, 'settings']) {
       const out = normalizeSettings(bad)

@@ -178,6 +178,8 @@ vi.mock('@main/engine', () => {
       },
       uninstall: async () => ({ state: 'idle' }),
       releases: async () => [],
+      selectionStatuses: async () => ({}),
+      prepareSelection: async (selection: string) => ({ state: 'ready', version: selection }),
       checkUpdate: async () => ({ current: '', latest: null, hasUpdate: false, error: null }),
       on: () => {}
     }
@@ -267,7 +269,8 @@ describe('IPC forwarding and structured failures', () => {
     expect(await call(IPC.AccountsGet)).toMatchObject({ activeId: '' })
     await call(IPC.EngineInstall)
     await call(IPC.EngineInstall, null)
-    expect(state.installCalls).toEqual([['', false], ['', false]])
+    // Omitted version honours the selected default; explicit empty means resolve a release.
+    expect(state.installCalls).toEqual([[undefined, false], ['', false]])
   })
 
   it('forwards store selectors and supplies defaults for missing requests', async () => {
@@ -454,6 +457,13 @@ describe('queue:control action validation (audit P2-16)', () => {
 })
 
 describe('engine:install version validation (audit P2-16)', () => {
+  it('accepts the explicit nightly channel and validates standalone preparation', async () => {
+    await call('engine:install', 'nightly', true)
+    expect(state.installCalls).toEqual([['nightly', true]])
+    expect(await call('engine:prepare', 'nightly')).toMatchObject({ state: 'ready', version: 'nightly' })
+    expect(await call('engine:selections')).toEqual({})
+    expect(() => call('engine:prepare', '../../evil')).toThrow('Invalid engine selection')
+  })
   it('forwards a real version', async () => {
     await call('engine:install', '2.6.0', true)
     expect(state.installCalls).toEqual([['2.6.0', true]])

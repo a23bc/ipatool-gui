@@ -55,6 +55,7 @@ const EVENT_CHANNELS: ReadonlySet<string> = new Set<EventChannel>([
   'engine:status',
   'engine:update',
   'engine:progress',
+  'engine:selection-status',
   'accounts:changed',
   'settings:changed',
   'task:created',
@@ -100,6 +101,8 @@ const api: RendererApi = {
   installEngine: (version?: string, force?: boolean): Promise<EngineStatus> =>
     ipcRenderer.invoke(IPC.EngineInstall, version, force),
   listEngineReleases: (): Promise<Operation<EngineRelease[]>> => ipcRenderer.invoke(IPC.EngineReleases),
+  getEngineSelections: () => ipcRenderer.invoke(IPC.EngineSelections),
+  prepareEngine: (selection, refresh) => ipcRenderer.invoke(IPC.EnginePrepare, selection, refresh),
   checkEngineUpdate: () => ipcRenderer.invoke(IPC.EngineCheckUpdate),
   uninstallEngine: (): Promise<EngineStatus> => ipcRenderer.invoke(IPC.EngineUninstall),
   checkAppUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke(IPC.AppCheckUpdate),

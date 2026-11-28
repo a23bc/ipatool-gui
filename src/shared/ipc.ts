@@ -51,6 +51,8 @@ export const IPC = Object.freeze({
   EngineReleases: 'engine:releases',
   EngineUninstall: 'engine:uninstall',
   EngineCheckUpdate: 'engine:check-update',
+  EngineSelections: 'engine:selections',
+  EnginePrepare: 'engine:prepare',
   AppCheckUpdate: 'app:check-update',
 
 
@@ -164,6 +166,7 @@ export interface EventPayloadMap {
   'engine:status': EngineStatus
   'engine:update': EngineUpdateCheck
   'engine:progress': EngineStatus
+  'engine:selection-status': { selection: string; status: EngineStatus }
   'accounts:changed': AccountsSnapshot
   'settings:changed': Settings
   'task:created': TaskRecord
@@ -203,6 +206,8 @@ export interface RendererApi {
   getEngineStatus(): Promise<EngineStatus>
   detectEngine(force?: boolean): Promise<EngineStatus>
   installEngine(version?: string, force?: boolean): Promise<EngineStatus>
+  getEngineSelections(): Promise<Record<string, EngineStatus>>
+  prepareEngine(selection: string, refresh?: boolean): Promise<EngineStatus>
   listEngineReleases(): Promise<Operation<EngineRelease[]>>
   uninstallEngine(): Promise<EngineStatus>
   /** Compares the running ipatool with published releases. */

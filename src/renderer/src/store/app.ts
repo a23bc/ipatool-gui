@@ -148,6 +148,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
     autoInstallEngine: true,
     autoCheckEngineUpdates: true,
     engineVersion: '',
+    defaultEngine: '',
+    moduleEngines: { search: '', purchases: '', versions: '', download: '' },
     githubMirror: '',
     downloadDir: '',
     concurrency: 2,
@@ -354,6 +356,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     set((state) => ({
       settings,
       locale,
+      ...(patch.defaultEngine !== undefined ? { engineUpdate: null } : {}),
       t: locale === state.locale ? state.t : createTranslator(locale)
     }))
   },
@@ -376,22 +379,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   },
 
   async installEngine(version, force) {
-    // Manual installs ask before clobbering a working binary. `force: true`
-    // skips the prompt (the caller already confirmed); `force: false` is used
-    // by paths that must never block on a dialog.
-    if (force === undefined) {
-      const existing = get().engine
-      const t = get().t
-      if (existing.state === 'ready' && existing.version) {
-        const ok = await useUiStore.getState().askConfirm({
-          title: t('engine.reinstall.title'),
-          body: t('engine.reinstall.body', { version: existing.version }),
-          confirmLabel: t('engine.reinstall.ok')
-        })
-        if (!ok) return existing
-        force = true
-      }
-    }
+    // Builds are cached side by side, so selecting one never clobbers another.
     const engine = await window.api.installEngine(version, force === true)
     set({ engine })
     // Clear or refresh the "newer ipatool" banner so a successful update

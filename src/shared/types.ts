@@ -83,7 +83,12 @@ export interface EngineStatus {
   /** Error code used by the renderer to pick a translated hint. */
   code: EngineErrorCode | null
   download: EngineDownloadProgress | null
+  /** Full source identity for a managed experimental build. */
+  upstreamCommit?: string
+  builtAt?: string
 }
+
+export type EngineModule = 'search' | 'purchases' | 'versions' | 'download'
 
 /**
  * Runtime mirror of the engine error codes, so the renderer can validate a
@@ -330,6 +335,10 @@ export interface Settings {
   autoCheckEngineUpdates: boolean
   /** Pin a specific ipatool version ("" = latest). */
   engineVersion: string
+  /** '' keeps existing custom/environment/system resolution. Otherwise a managed version or nightly. */
+  defaultEngine: string
+  /** '' inherits the default. Purchases of licences follow the download engine. */
+  moduleEngines: Record<EngineModule, string>
   /** Prefix prepended to github.com URLs (for mirrors / proxies). */
   githubMirror: string
   downloadDir: string
