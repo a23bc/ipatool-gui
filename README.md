@@ -101,7 +101,7 @@ system proxy or VPN and try again.
 ## Development
 
 ```bash
-npm install          # Node 22.12+ (LTS)
+npm install          # Node 22.22.2+ / 24.15+ (LTS)
 npm run dev          # Electron + Vite HMR
 npm run typecheck && npm test && npm run lint
 ```
