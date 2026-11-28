@@ -161,6 +161,7 @@ export class DownloadQueue extends EventEmitter {
   }
 
   shutdown(): void {
+    this.started = false
     for (const handle of this.running.values()) {
       handle.stopRequested = true
       handle.cancel()
@@ -392,7 +393,8 @@ export class DownloadQueue extends EventEmitter {
       handle.cancel()
       if (handle.timer) clearInterval(handle.timer)
       if (handle.pollTimer) clearInterval(handle.pollTimer)
-      this.running.delete(item.id)
+      // Retain the reservation until the child has actually exited. A quick
+      // resume must not start a second writer against the same partial file.
       // The throttle stamp only matters while progress is being emitted.
       this.progressStamps.delete(item.id)
     }
@@ -409,7 +411,7 @@ export class DownloadQueue extends EventEmitter {
   private pump(): void {
     if (!this.started) return
     while (this.running.size < this.concurrency) {
-      const next = this.items.find((item) => item.state === 'queued')
+      const next = this.items.find((item) => item.state === 'queued' && !this.running.has(item.id))
       if (!next) break
       // `start()` reserves its slot synchronously (before its first await), so
       // `running.size` is already incremented when this loop re-tests the
@@ -427,13 +429,15 @@ export class DownloadQueue extends EventEmitter {
     item.state = 'waiting'
     item.startedAt = Date.now()
     item.error = null
+    item.taskId = null
     item.attempts += 1
 
     // Reserve the concurrency slot *before* the first await. pump() decides how
     // many downloads may run by reading `running.size`, so a reservation made
     // after `await mkdir(...)` let the loop start every queued item at once.
+    const controller = new AbortController()
     const handle: RunningDownload = {
-      cancel: () => {},
+      cancel: () => controller.abort(),
       timer: null,
       pollTimer: null,
       stopRequested: false
@@ -448,14 +452,24 @@ export class DownloadQueue extends EventEmitter {
       this.clearTimers(handle)
       if (this.running.get(item.id) === handle) this.running.delete(item.id)
     }
+    const stopped = (): boolean => handle.stopRequested || this.running.get(item.id) !== handle
+    const settleStopped = (): boolean => {
+      if (!stopped()) return false
+      release()
+      this.emitSnapshot(true)
+      this.pump()
+      return true
+    }
 
     try {
       await mkdir(item.outputDir, { recursive: true })
     } catch (error) {
+      if (settleStopped()) return
       release()
       this.fail(item, `Could not create the output folder: ${(error as Error).message}`)
       return
     }
+    if (settleStopped()) return
 
     const rate = new RateEstimator(0.25)
     let sample: ProgressSample | null = null
@@ -465,14 +479,19 @@ export class DownloadQueue extends EventEmitter {
     let taskId: string | null = null
     const onTask = (id: string): void => {
       taskId = id
+      if (stopped()) {
+        taskRegistry.cancel(id)
+        return
+      }
       item.taskId = id
-      if (handle.stopRequested) taskRegistry.cancel(id)
     }
     handle.cancel = (): void => {
+      controller.abort()
       if (taskId) taskRegistry.cancel(taskId)
     }
 
     const publish = (): void => {
+      if (stopped()) return
       const received = Math.max(0, item.progress.received)
 
       // A candidate total is only usable when it is both plausible *and* larger
@@ -499,6 +518,7 @@ export class DownloadQueue extends EventEmitter {
     }
 
     const onProgress = (next: ProgressSample): void => {
+      if (stopped()) return
       sample = mergeProgress(sample, next)
       if (sample?.received != null && sample.received >= item.progress.received) {
         item.progress.received = sample.received
@@ -521,7 +541,7 @@ export class DownloadQueue extends EventEmitter {
 
     handle.pollTimer = setInterval(() => {
       void this.readPartialSize(item).then((size) => {
-        if (size === null) return
+        if (stopped() || size === null) return
         if (size > item.progress.received) item.progress.received = size
         // One sample per poll, over the poll's real interval — never the
         // 100 ms display tick.
@@ -533,6 +553,7 @@ export class DownloadQueue extends EventEmitter {
     // Seed the counter from an existing partial file so a resume does not
     // visually restart at 0%.
     const seeded = await this.readPartialSize(item)
+    if (settleStopped()) return
     if (seeded !== null) {
       item.progress.received = Math.max(item.progress.received, seeded)
       rate.reset(item.progress.received)
@@ -547,6 +568,7 @@ export class DownloadQueue extends EventEmitter {
             ...(item.bundleID ? { bundleID: item.bundleID } : {})
           },
           output: item.outputDir,
+          signal: controller.signal,
           ...(item.externalVersionID ? { externalVersionID: item.externalVersionID } : {}),
           ...(item.platform ? { platform: item.platform } : {}),
           purchase: item.purchase,
@@ -562,16 +584,8 @@ export class DownloadQueue extends EventEmitter {
       )
       outcomePath = outcome.output
     } catch (error) {
+      if (settleStopped()) return
       release()
-
-      if (handle.stopRequested) {
-        // stop() already moved the item to paused/canceled.
-        if (item.state === 'running' || item.state === 'waiting') item.state = 'paused'
-        item.progress.speed = 0
-        this.emitSnapshot(true)
-        this.pump()
-        return
-      }
 
       const message =
         error instanceof ApiError
@@ -581,25 +595,22 @@ export class DownloadQueue extends EventEmitter {
       return
     }
 
+    if (settleStopped()) return
+    const finalPath = outcomePath || (await this.findFinishedFile(item)) || ''
+    const fileInfo = finalPath ? await stat(finalPath).catch(() => null) : null
+    if (settleStopped()) return
     release()
     this.progressStamps.delete(item.id)
-
-    const finalPath = outcomePath || (await this.findFinishedFile(item)) || ''
     item.state = 'done'
     item.outputPath = finalPath || null
     item.finishedAt = Date.now()
     item.error = null
     item.progress.speed = 0
     item.progress.percent = 100
-    if (finalPath) {
-      try {
-        const info = await stat(finalPath)
-        item.fileSize = info.size
-        item.progress.received = info.size
-        item.progress.total = info.size
-      } catch {
-        /* the file may already have been moved by the user */
-      }
+    if (fileInfo) {
+      item.fileSize = fileInfo.size
+      item.progress.received = fileInfo.size
+      item.progress.total = fileInfo.size
     }
     this.persist()
     this.emitSnapshot(true)
