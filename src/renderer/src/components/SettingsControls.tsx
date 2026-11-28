@@ -1,12 +1,17 @@
-import type { ReactNode } from 'react'
+import { createContext, useContext, useId, type ReactNode } from 'react'
+import { Icon } from './Icon'
+
+const FieldContext = createContext<{ labelId: string; hintId?: string } | undefined>(undefined)
 
 /** A titled group of settings, rendered as a card. */
 export function Section({ title, children }: { title: string; children: ReactNode }): ReactNode {
+  const titleId = useId()
   return (
-    <section className="card overflow-hidden">
+    <section className="card overflow-hidden" aria-labelledby={titleId}>
       <h3
-        className="border-b px-4 py-2.5 text-[12px] font-semibold uppercase tracking-wider"
-        style={{ borderColor: 'var(--border)', color: 'var(--text-dim)' }}
+        id={titleId}
+        className="border-b px-4 py-3 text-[12.5px] font-semibold"
+        style={{ borderColor: 'var(--border)' }}
       >
         {title}
       </h3>
@@ -21,21 +26,34 @@ export interface FieldProps {
   children: ReactNode
   /** Stacks the control under the label instead of beside it. */
   stacked?: boolean
+  className?: string
 }
 
-export function Field({ label, hint, children, stacked = false }: FieldProps): ReactNode {
+export function Field({
+  label,
+  hint,
+  children,
+  stacked = false,
+  className = '',
+}: FieldProps): ReactNode {
+  const id = useId()
+  const labelId = id + '-label'
+  const hintId = hint ? id + '-hint' : undefined
   return (
-    <div
-      className={`border-b px-4 py-3 last:border-b-0 ${
-        stacked ? 'flex flex-col gap-2' : 'flex items-start justify-between gap-6'
-      }`}
-      style={{ borderColor: 'var(--border)' }}
-    >
-      <div className={stacked ? '' : 'min-w-0 flex-1 pt-1'}>
-        <p className="text-[12.5px] font-medium">{label}</p>
-        {hint ? <p className="mt-0.5 text-[11.5px] leading-relaxed faint">{hint}</p> : null}
+    <div className={'settings-field ' + (stacked ? 'settings-field-stacked ' : '') + className}>
+      <div className="settings-field-label">
+        <p id={labelId} className="text-[12.5px] font-medium">
+          {label}
+        </p>
+        {hint ? (
+          <p id={hintId} className="mt-1 text-[11.5px] leading-relaxed dim">
+            {hint}
+          </p>
+        ) : null}
       </div>
-      <div className={stacked ? '' : 'shrink-0'}>{children}</div>
+      <div className="settings-field-control">
+        <FieldContext.Provider value={{ labelId, hintId }}>{children}</FieldContext.Provider>
+      </div>
     </div>
   )
 }
@@ -55,9 +73,15 @@ export interface ToggleProps {
   disabled?: boolean
 }
 
-export function Toggle({ checked, onChange, label, hint, disabled = false }: ToggleProps): ReactNode {
+export function Toggle({
+  checked,
+  onChange,
+  label,
+  hint,
+  disabled = false,
+}: ToggleProps): ReactNode {
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label} hint={hint} className="settings-toggle">
       <button
         type="button"
         role="switch"
@@ -69,7 +93,7 @@ export function Toggle({ checked, onChange, label, hint, disabled = false }: Tog
         style={{
           width: TRACK_W,
           height: TRACK_H,
-          background: checked ? 'var(--accent)' : 'var(--border-strong)'
+          background: checked ? 'var(--accent)' : 'var(--border-strong)',
         }}
       >
         {/* Explicit left offset + translate, so the knob position never depends
@@ -83,7 +107,7 @@ export function Toggle({ checked, onChange, label, hint, disabled = false }: Tog
             width: KNOB,
             height: KNOB,
             transform: checked ? `translateX(${TRACK_W - KNOB - KNOB_PAD * 2}px)` : 'translateX(0)',
-            boxShadow: '0 1px 2px rgba(0,0,0,0.35)'
+            boxShadow: '0 1px 2px rgba(0,0,0,0.35)',
           }}
         />
       </button>
@@ -108,8 +132,9 @@ export function TextInput({
   type = 'text',
   mono = false,
   className = 'input-w-lg',
-  disabled = false
+  disabled = false,
 }: TextInputProps): ReactNode {
+  const field = useContext(FieldContext)
   return (
     <input
       className={`input ${mono ? 'input-mono' : ''} ${className}`}
@@ -118,6 +143,8 @@ export function TextInput({
       placeholder={placeholder}
       disabled={disabled}
       spellCheck={false}
+      aria-labelledby={field?.labelId}
+      aria-describedby={field?.hintId}
       onChange={(event) => onChange(event.target.value)}
     />
   )
@@ -133,6 +160,7 @@ export interface NumberInputProps {
 }
 
 export function NumberInput({ value, onChange, min, max, step = 1 }: NumberInputProps): ReactNode {
+  const field = useContext(FieldContext)
   // Native spinners (~16px) plus digits for the widest bound; never let a
   // 5-digit max be clipped the way a fixed 52px box clipped 2000.
   const digits = String(Math.max(Math.abs(min), Math.abs(max), Math.abs(value))).length
@@ -152,6 +180,8 @@ export function NumberInput({ value, onChange, min, max, step = 1 }: NumberInput
       <input
         className="input input-mono input-number"
         type="number"
+        aria-labelledby={field?.labelId}
+        aria-describedby={field?.hintId}
         value={value}
         min={min}
         max={max}
@@ -185,17 +215,20 @@ export interface Option<T extends string | number> {
 export function Choice<T extends string | number>({
   value,
   options,
-  onChange
+  onChange,
 }: {
   value: T
   options: Option<T>[]
   onChange: (value: T) => void
 }): ReactNode {
+  const field = useContext(FieldContext)
   return (
     // `self-start` keeps the pill bar hug its labels when the Field stacks
     // children full-width (otherwise the track stretches across the card).
     <div
-      className="flex w-fit items-center gap-1 rounded-lg p-0.5"
+      role="group"
+      aria-labelledby={field?.labelId}
+      className="flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg p-0.5"
       style={{ background: 'var(--panel-2)', alignSelf: 'flex-start' }}
     >
       {options.map((option) => {
@@ -204,11 +237,12 @@ export function Choice<T extends string | number>({
           <button
             key={String(option.value)}
             type="button"
+            aria-pressed={active}
             className="h-[24px] rounded-md px-2.5 text-[11.5px] font-medium transition-colors"
             style={{
               background: active ? 'var(--bg-elev)' : 'transparent',
               color: active ? 'var(--text)' : 'var(--text-dim)',
-              boxShadow: active ? '0 1px 2px rgba(0,0,0,0.18)' : 'none'
+              boxShadow: active ? '0 1px 2px rgba(0,0,0,0.18)' : 'none',
             }}
             onClick={() => onChange(option.value)}
           >
@@ -217,5 +251,65 @@ export function Choice<T extends string | number>({
         )
       })}
     </div>
+  )
+}
+
+/** Native radio inputs let long credential choices wrap and retain keyboard navigation. */
+export function RadioChoice<T extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T
+  options: Option<T>[]
+  onChange: (value: T) => void
+}): ReactNode {
+  const field = useContext(FieldContext)
+  const name = useId()
+  return (
+    <div
+      className="settings-radio-group"
+      role="radiogroup"
+      aria-labelledby={field?.labelId}
+      aria-describedby={field?.hintId}
+    >
+      {options.map((option) => (
+        <label key={option.value} className="settings-radio-option">
+          <input
+            type="radio"
+            name={name}
+            value={option.value}
+            checked={option.value === value}
+            onChange={() => onChange(option.value)}
+          />
+          <span>{option.label}</span>
+        </label>
+      ))}
+    </div>
+  )
+}
+
+export function SettingsDisclosure({
+  title,
+  hint,
+  children,
+}: {
+  title: string
+  hint?: string
+  children: ReactNode
+}): ReactNode {
+  return (
+    <details className="settings-disclosure">
+      <summary>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[12.5px] font-medium">{title}</span>
+          {hint ? (
+            <span className="mt-1 block text-[11.5px] leading-relaxed dim">{hint}</span>
+          ) : null}
+        </span>
+        <Icon name="chevronRight" size={14} />
+      </summary>
+      <div className="settings-disclosure-content">{children}</div>
+    </details>
   )
 }

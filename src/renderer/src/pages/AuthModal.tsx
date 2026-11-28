@@ -38,7 +38,7 @@ export function AuthModal(): ReactNode {
   const setOpen = useUiStore((state) => state.setAuthOpen)
   const setAccountsOpen = useUiStore((state) => state.setAccountsOpen)
   const toast = useUiStore((state) => state.toast)
-  const setView = useUiStore((state) => state.setView)
+  const openSettings = useUiStore((state) => state.openSettings)
 
   // The sign-in is bound to whichever account is active: ipatool selects its
   // session purely by environment, so an unbound login would land in whatever
@@ -401,7 +401,7 @@ export function AuthModal(): ReactNode {
               className="btn h-[26px] self-start"
               onClick={() => {
                 setOpen(false)
-                setView('settings')
+                openSettings('account')
               }}
             >
               <Icon name="settings" size={13} />

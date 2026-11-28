@@ -21,7 +21,7 @@ function EnginePill(): ReactNode {
   const engine = useAppStore((state) => state.engine)
   const engineUpdate = useAppStore((state) => state.engineUpdate)
   const t = useAppStore((state) => state.t)
-  const setView = useUiStore((state) => state.setView)
+  const openSettings = useUiStore((state) => state.openSettings)
 
   let label: string
   let tone: 'ok' | 'warn' | 'bad'
@@ -56,7 +56,7 @@ function EnginePill(): ReactNode {
   return (
     <button
       type="button"
-      onClick={() => setView('settings')}
+      onClick={() => openSettings('engine')}
       className="no-drag flex h-[26px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-semibold transition-transform active:scale-[0.97]"
       style={{ background: colors.bg, color: colors.fg }}
       title={

@@ -249,7 +249,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
             kind: 'info',
             message: get().t('engine.updateAvailable', { version: next.latest }),
             actionLabel: get().t('nav.settings'),
-            onAction: () => useUiStore.getState().setView('settings')
+            onAction: () => useUiStore.getState().openSettings('engine')
           })
         }
       })
