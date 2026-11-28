@@ -16,7 +16,7 @@ merged is to keep it small and to show how you verified it.
 
 ## Development
 
-Requirements: Node 22.12+ (LTS) and npm.
+Requirements: Node 22 (>=22.22.2), Node 24 (>=24.15.0), or Node 26+, and npm.
 
 ```bash
 npm install

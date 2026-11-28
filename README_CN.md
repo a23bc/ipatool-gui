@@ -91,7 +91,7 @@ SmartScreen 提示「未知发布者」属正常现象，选择「仍要运行�
 ## 本地开发
 
 ```bash
-npm install          # Node 22.12+ (LTS)
+npm install          # Node 22.22.2+ / 24.15+ (LTS)
 npm run dev          # 启动 Electron + Vite HMR
 npm run typecheck && npm test && npm run lint
 ```
