@@ -93,11 +93,13 @@ vi.mock('@main/accounts', () => ({
     get: () => null,
     activeId: 'a1bcdefg',
     setRemark: () => {},
+    activate: () => null,
     remove: async () => ({ removedDir: false, path: null }),
     clearSnapshot: async () => {},
     markIdentity: () => {},
     setCredentialStorage: async () => {},
     withSessionOperation: async <T>(_id: string, operation: () => Promise<T>) => operation(),
+    withLoginSession: async <T>(id: string, _email: string, operation: (target: string) => Promise<T>) => operation(id),
   },
   AccountError: class AccountError extends Error {
     constructor(
@@ -624,6 +626,58 @@ describe('IPC account lifecycle', () => {
       taskId: 't',
     })
     expect(await call(IPC.AuthLogin, profile.email, 'password')).toMatchObject({ status: 'ok' })
+  })
+
+  it('publishes the reused login session as active and returns the same snapshot to the caller', async () => {
+    const existing = 'aexisting123'
+    const snapshot = { ...signedIn, activeId: existing, accounts: [{ ...signedIn.accounts[0]!, id: existing }] }
+    const resolver = vi.spyOn(accounts, 'withLoginSession').mockImplementation(
+      async (_id, _email, operation) => operation(existing),
+    )
+    const activate = vi.spyOn(accounts, 'activate')
+    const captured = vi.spyOn(session, 'afterLogin')
+    const login = vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
+      status: 'ok', account: { name: 'Me', email: profile.email }, message: '', taskId: 't',
+    })
+    vi.spyOn(accounts, 'snapshot').mockResolvedValue(snapshot)
+    const result = await call(IPC.AuthLogin, profile.email, 'password', undefined, profile.id)
+    expect(resolver).toHaveBeenCalledWith(profile.id, profile.email, expect.any(Function))
+    expect(login).toHaveBeenCalledWith(profile.email, 'password', undefined, existing)
+    expect(activate).toHaveBeenCalledExactlyOnceWith(existing)
+    expect(captured).toHaveBeenCalledWith(existing, { name: 'Me', email: profile.email })
+    expect(result).toMatchObject({ status: 'ok', snapshot })
+  })
+
+  it.each(['needs-2fa', 'bad-credentials'] as const)(
+    'does not select the reused session while login reports %s', async (status) => {
+      vi.spyOn(accounts, 'withLoginSession').mockImplementation(
+        async (_id, _email, operation) => operation('aexisting123'),
+      )
+      const activate = vi.spyOn(accounts, 'activate')
+      const captured = vi.spyOn(session, 'afterLogin')
+      vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
+        status, account: null, message: '', taskId: 't',
+      })
+      expect(await call(IPC.AuthLogin, profile.email, 'password')).toMatchObject({ status })
+      expect(activate).not.toHaveBeenCalled()
+      expect(captured).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps a user-selected active account when a background login succeeds elsewhere', async () => {
+    const requested = 'adraft123'
+    vi.spyOn(accounts, 'withLoginSession').mockImplementation(
+      async (_id, _email, operation) => operation('aexisting123'),
+    )
+    const activate = vi.spyOn(accounts, 'activate')
+    vi.spyOn(accounts, 'snapshot').mockResolvedValue(signedIn)
+    vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
+      status: 'ok', account: { name: 'Elsewhere', email: 'elsewhere@example.invalid' }, message: '', taskId: 't',
+    })
+    expect(await call(IPC.AuthLogin, 'elsewhere@example.invalid', 'password', undefined, requested)).toMatchObject({
+      status: 'ok', snapshot: signedIn,
+    })
+    expect(activate).not.toHaveBeenCalled()
   })
 
   it('refreshes through the identity check and never adopts a foreign session as a login', async () => {

@@ -411,8 +411,8 @@ export function registerIpc(): void {
   ipcMain.handle(
     IPC.AuthLogin,
     async (_e, email: string, password: string, authCode?: string, accountId?: string) => {
-      const target = accountId === undefined ? accounts.activeId : assertAccountId(accountId)
-      return accounts.withSessionOperation(target, async () => {
+      const requested = accountId === undefined ? accounts.activeId : assertAccountId(accountId)
+      return accounts.withLoginSession(requested, String(email ?? ''), async (target) => {
         const result = await ipatoolApi.login(
           String(email ?? ''),
           String(password ?? ''),
@@ -420,10 +420,12 @@ export function registerIpc(): void {
           target,
         )
         if (result.status === 'ok' && result.account) {
+          // Keep an explicit switch made during sign-in, otherwise select the reused session.
+          if (target !== requested && accounts.activeId === requested) accounts.activate(target)
           // Records the learned identity, probes which credential store ipatool
           // chose, and saves the record when the platform only has one shared slot.
           await afterLogin(target, result.account).catch(() => undefined)
-          await publishAccounts()
+          return { ...result, snapshot: await publishAccounts() }
         }
         return result
       })

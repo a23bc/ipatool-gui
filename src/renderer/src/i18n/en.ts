@@ -176,7 +176,8 @@ export const en = {
   'accounts.remove.failed': 'Could not remove the account',
   'accounts.remove.diskError':
     'The session directory could not be deleted, so the account has been kept. Check permissions on the local app data directory and retry.',
-  'accounts.remove.disabled': 'Switch away from this account before removing it.',
+  'accounts.remove.last': 'You will be signed out and can sign in with any Apple ID. Your credential storage choice is kept.',
+  'auth.existingSession': 'A session for {email} already uses this storage mode. Signing in updates that session without adding a duplicate.',
   'accounts.row.noSession': 'No session - sign in',
   'accounts.badge.active': 'Active',
   'accounts.badge.noSession': 'No session',

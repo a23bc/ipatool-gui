@@ -60,6 +60,7 @@ beforeEach(() => {
     value: {
       setAccountCredentialStorage: switchStorage,
       getSettings: async () => settings,
+      updateSettings: async (patch: Partial<Settings>) => { settings = { ...settings, ...patch }; return settings },
       login,
       setChromeDimmed: () => {},
     },
@@ -141,6 +142,43 @@ async function confirmEncryption(choice = 'current'): Promise<void> {
 }
 
 describe('credential storage before login', () => {
+  it('explains same-mode reuse and adopts the returned active profile after signing in', async () => {
+    const existing = {
+      id: 'aexisting123', name: 'Existing', email: 'me@example.invalid', remark: '', signedIn: true, active: false,
+      credentialStorage: 'encrypted-file' as const, credentialStore: 'file' as const, stateDir: '/synthetic/existing',
+      createdAt: 1, lastUsedAt: 1, conflict: null,
+    }
+    snapshot = { ...snapshot, accounts: [existing] }
+    settings = { ...settings, accounts: [{ ...settings.accounts[0]!, credentialStorage: 'encrypted-file' }] }
+    useAppStore.setState({ accounts: snapshot, settings, pendingAddRestoreId: existing.id })
+    await render()
+    await type('input[role=combobox]', 'ME@EXAMPLE.INVALID')
+    await type('input[type=password]', 'SYNTHETIC-PASSWORD')
+    expect(document.querySelector('[role=status]')?.textContent).toContain('不会重复添加')
+    const reused = { ...snapshot, accounts: [{ ...existing, active: true }], activeId: existing.id }
+    login.mockResolvedValueOnce({ status: 'ok', account: { name: existing.name, email: existing.email },
+      message: '', taskId: 't', snapshot: reused })
+    await act(async () => document.querySelector('form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    ))
+    expect(useAppStore.getState().accounts).toEqual(reused)
+    expect(useAppStore.getState().account).toEqual({ name: existing.name, email: existing.email })
+    expect(useAppStore.getState().pendingAddRestoreId).toBeNull()
+    expect(useUiStore.getState().authOpen).toBe(false)
+  })
+
+  it('does not offer to reuse an Apple ID stored under a different credential mode', async () => {
+    snapshot = { ...snapshot, accounts: [{
+      id: 'aexisting123', name: 'Existing', email: 'me@example.invalid', remark: '', signedIn: true, active: false,
+      credentialStorage: 'encrypted-file', credentialStore: 'file', stateDir: '/synthetic/existing',
+      createdAt: 1, lastUsedAt: 1, conflict: null,
+    }] }
+    useAppStore.setState({ accounts: snapshot })
+    await render()
+    await type('input[role=combobox]', 'me@example.invalid')
+    expect(document.querySelector('[role=status]')).toBeNull()
+  })
+
   it('shows the actual system mode and the macOS password warning before the first login', async () => {
     const select = await render()
     expect(select.value).toBe('system')

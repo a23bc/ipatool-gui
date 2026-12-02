@@ -153,9 +153,8 @@ const AccountCard = memo(function AccountCard({
           <button
             type="button"
             className="btn btn-danger h-[26px]"
-            disabled={busy || view.active}
+            disabled={busy}
             onClick={() => onRemove(view.id)}
-            title={view.active ? t('accounts.remove.disabled') : undefined}
           >
             <Icon name="trash" size={12} />
             {t('accounts.remove')}
@@ -229,7 +228,10 @@ export function AccountManager(): ReactNode {
       const view = accounts.accounts.find((entry) => entry.id === id)
       const ok = await askConfirm({
         title: t('accounts.remove.title'),
-        body: t('accounts.remove.body', { name: view?.name || view?.email || id }),
+        body: [
+          t('accounts.remove.body', { name: view?.name || view?.email || id }),
+          accounts.accounts.length === 1 ? t('accounts.remove.last') : '',
+        ].filter(Boolean).join(' '),
         confirmLabel: t('accounts.remove.confirm'),
         danger: true
       })
@@ -302,6 +304,9 @@ export function AccountManager(): ReactNode {
             onRemark={(id, remark) => void run(() => updateAccount(id, remark))}
           />
         ))}
+        {accounts.accounts.length === 0 ? (
+          <p className="py-4 text-center text-[12px] dim">{t('accounts.empty')}</p>
+        ) : null}
       </div>
     </Modal>
   )

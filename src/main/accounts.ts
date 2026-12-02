@@ -155,6 +155,8 @@ export class AccountRegistry extends EventEmitter {
   private readonly activeLeases = new Map<string, number>()
   private readonly storageChanges = new Set<string>()
   private readonly sessionChains = new Map<string, Promise<void>>()
+  /** Resolve repeated sign-ins after the preceding login has recorded its identity. */
+  private loginChain: Promise<void> = Promise.resolve()
 
   /* ---------------- accessors ---------------- */
 
@@ -516,7 +518,12 @@ export class AccountRegistry extends EventEmitter {
       // Prepare a replacement before deleting the final profile. A refused OS
       // encryption request must leave its existing session and key intact.
       const replacement: AccountProfile | null =
-        this.list().length === 1
+        !this.list().some(
+          (account) =>
+            account.id !== id &&
+            (!this.isUnused(account) ||
+              (account.credentialStorage ?? 'system') === (profile.credentialStorage ?? 'system')),
+        )
           ? {
               id: newAccountId(Date.now(), randomBytes(4).toString('hex')),
               name: 'Account 1',
@@ -546,13 +553,19 @@ export class AccountRegistry extends EventEmitter {
       this.conflicts.delete(profile.id)
       this.signedOut.delete(profile.id)
       const remaining = this.list().filter((account) => account.id !== id)
+      if (replacement) remaining.push(replacement)
       if (remaining.length > 0) {
+        const ordered = sortAccounts(remaining)
+        const successor =
+          ordered.find((account) => !this.isUnused(account)) ??
+          ordered.find(
+            (account) => (account.credentialStorage ?? 'system') === (profile.credentialStorage ?? 'system'),
+          ) ?? ordered[0]!
         const activeId =
-          settingsStore.getInternal().activeAccountId === id ? remaining[0]!.id : this.activeId
-        this.commit(remaining, activeId)
-      } else if (replacement) {
-        this.commit([replacement], replacement.id, 2)
+          settingsStore.getInternal().activeAccountId === id ? successor.id : this.activeId
+        this.commit(remaining, activeId, replacement && remaining.length === 1 ? 2 : undefined)
       }
+      await settingsStore.persistNow()
       return { removedDir: true, path: accountDir(profile.id) }
     } finally {
       this.storageChanges.delete(id)
@@ -784,6 +797,37 @@ export class AccountRegistry extends EventEmitter {
   }
 
   /* ---------------- leases ---------------- */
+
+  /** Reuse an Apple ID only within the selected storage mode; keep its key and directory. */
+  async withLoginSession<T>(
+    id: string,
+    email: string,
+    operation: (accountId: string) => Promise<T>,
+  ): Promise<T> {
+    return this.withSessionOperation(id, async () => {
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      const previous = this.loginChain
+      this.loginChain = previous.then(() => held)
+      await previous
+      try {
+        const requested = this.get(id)
+        if (!requested) throw new AccountError('That account no longer exists', 'profile-not-found')
+        const storage = requested.credentialStorage ?? 'system'
+        const identity = { email, dsid: '' }
+        const matches = sortAccounts(this.list()).filter(
+          (account) =>
+            (account.credentialStorage ?? 'system') === storage &&
+            sameIdentity(profileIdentity(account), identity),
+        )
+        const target = matches.find((account) => account.id === id) ?? matches[0] ?? requested
+        if (target.id === id) return await operation(id)
+        return await this.withSessionOperation(target.id, () => operation(target.id))
+      } finally {
+        release()
+      }
+    })
+  }
 
   /** Keep storage pinned through identity bookkeeping after a command exits. */
   async withSessionOperation<T>(id: string, operation: () => Promise<T>): Promise<T> {

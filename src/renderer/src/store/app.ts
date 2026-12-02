@@ -510,7 +510,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
         return false
       }
       const { snapshot } = result.data
-      set({ accounts: snapshot, account: activeIdentity(snapshot), accountChecked: true })
+      set({
+        accounts: snapshot, account: activeIdentity(snapshot), accountChecked: true,
+        pendingAddRestoreId: get().pendingAddRestoreId === id ? null : get().pendingAddRestoreId,
+      })
       return true
     } catch (error) {
       useUiStore.getState().toast({

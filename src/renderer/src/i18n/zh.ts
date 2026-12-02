@@ -171,7 +171,8 @@ export const zh: Dict = {
   'accounts.remove.failed': '未能移除账户',
   'accounts.remove.diskError':
     '无法删除此账户的会话目录，账户已保留。请检查本机数据目录的权限后重试。',
-  'accounts.remove.disabled': '请先切换到其他账户再移除它。',
+  'accounts.remove.last': '移除后将回到未登录状态，可以登录任意 Apple ID；凭据存储方式会保留。',
+  'auth.existingSession': '此存储方式下已有 {email} 的会话，本次登录会更新该会话，不会重复添加。',
   'accounts.row.noSession': '无会话 — 请登录',
   'accounts.badge.active': '当前',
   'accounts.badge.noSession': '未登录',

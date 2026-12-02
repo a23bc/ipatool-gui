@@ -218,6 +218,11 @@ describe('independent encrypted account sessions', () => {
     expect(reg.active().credentialStorage).toBe('encrypted-file')
     expect(reg.active().encryptedSessionKey).not.toBe(originalKey)
     expect(decryptSecret(reg.active().encryptedSessionKey!)).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect((await reg.snapshot()).accounts).toHaveLength(0)
+    const restarted = new SettingsStore()
+    await restarted.load()
+    expect(restarted.getInternal().activeAccountId).toBe(reg.activeId)
+    expect(restarted.getInternal().accounts.some((account) => account.id === id)).toBe(false)
   })
 
   it('does not fall back to system storage if a new encrypted key cannot be protected', async () => {
@@ -230,6 +235,22 @@ describe('independent encrypted account sessions', () => {
     expect(reg.list()).toHaveLength(1)
     expect(reg.activeId).toBe(id)
     expect(reg.active().credentialStorage).toBe('encrypted-file')
+  })
+
+  it('keeps independent encryption after deleting the only visible account with an unused system slot left over', async () => {
+    const reg = registry()
+    await reg.init()
+    const unusedSystem = reg.activeId
+    const encrypted = reg.create('')
+    await reg.setCredentialStorage(encrypted.id, 'encrypted-file')
+    reg.markIdentity(encrypted.id, { name: 'Only visible', email: 'only@example.invalid', dsid: '' })
+    expect((await reg.snapshot()).accounts).toHaveLength(1)
+    await reg.remove(encrypted.id)
+    expect(reg.activeId).not.toBe(unusedSystem)
+    expect(reg.activeId).not.toBe(encrypted.id)
+    expect(reg.active().credentialStorage).toBe('encrypted-file')
+    expect((await reg.snapshot()).accounts).toHaveLength(0)
+    expect(reg.add().id).toBe(reg.activeId)
   })
 
   it('keeps the account and releases its lock when its directory cannot be removed', async () => {
@@ -504,6 +525,87 @@ describe('independent encrypted account sessions', () => {
     await expect(reg.withSessionOperation(id, async () => {})).rejects.toThrow('being changed')
     await change
     expect(reg.active().credentialStorage).toBe('encrypted-file')
+  })
+})
+
+describe('login session reuse', () => {
+  it('reauthenticates the existing encrypted Apple ID without copying keys or changing another identity', async () => {
+    const reg = registry()
+    await reg.init()
+    const existing = reg.activeId
+    await reg.setCredentialStorage(existing, 'encrypted-file')
+    reg.markIdentity(existing, { name: 'Same name', email: 'me@example.invalid', dsid: 'known-id' })
+    reg.setRemark(existing, 'keep my note')
+    const savedKey = reg.get(existing)!.encryptedSessionKey
+    const draft = reg.add()
+    const draftKey = draft.encryptedSessionKey
+    const resolved = await reg.withLoginSession(draft.id, '  ME@EXAMPLE.INVALID  ', async (id) => {
+      reg.markIdentity(id, { name: 'Updated name', email: 'me@example.invalid', dsid: 'known-id' })
+      return id
+    })
+    expect(resolved).toBe(existing)
+    expect(reg.get(existing)).toMatchObject({ encryptedSessionKey: savedKey, remark: 'keep my note', name: 'Updated name' })
+    expect(reg.get(draft.id)).toMatchObject({ email: '', encryptedSessionKey: draftKey })
+    expect((await reg.snapshot()).accounts).toHaveLength(1)
+    expect(mocks.reads).toBe(0)
+    expect(mocks.writes).toHaveLength(0)
+  })
+
+  it('keeps the original and independent storage sessions separate and does not match display names', async () => {
+    const reg = registry()
+    await reg.init()
+    const original = reg.activeId
+    reg.markIdentity(original, { name: 'Same name', email: 'me@example.invalid', dsid: '' })
+    const encrypted = reg.create('')
+    await reg.setCredentialStorage(encrypted.id, 'encrypted-file')
+    expect(await reg.withLoginSession(encrypted.id, 'me@example.invalid', async (id) => id)).toBe(encrypted.id)
+    reg.markIdentity(encrypted.id, { name: 'Same name', email: 'other@example.invalid', dsid: '' })
+    expect(await reg.withLoginSession(encrypted.id, 'me@example.invalid', async (id) => id)).toBe(encrypted.id)
+    expect(await reg.withLoginSession(original, '', async (id) => id)).toBe(original)
+  })
+
+  it('serializes simultaneous logins so the second attempt reuses the first verified identity', async () => {
+    const reg = registry()
+    await reg.init()
+    const first = reg.activeId
+    await reg.setCredentialStorage(first, 'encrypted-file')
+    const second = reg.create('')
+    let started!: () => void
+    let finish!: () => void
+    const entered = new Promise<void>((resolve) => { started = resolve })
+    const waiting = new Promise<void>((resolve) => { finish = resolve })
+    const one = reg.withLoginSession(first, 'same@example.invalid', async (id) => {
+      started()
+      await waiting
+      reg.markIdentity(id, { name: 'Same', email: 'same@example.invalid', dsid: '' })
+      return id
+    })
+    await entered
+    let secondStarted = false
+    const two = reg.withLoginSession(second.id, 'SAME@example.invalid', async (id) => { secondStarted = true; return id })
+    expect(secondStarted).toBe(false)
+    await expect(reg.remove(first)).rejects.toMatchObject({ code: 'profile-busy' })
+    await expect(reg.remove(second.id)).rejects.toMatchObject({ code: 'profile-busy' })
+    finish()
+    expect(await one).toBe(first)
+    expect(await two).toBe(first)
+    expect((await reg.snapshot()).accounts).toHaveLength(1)
+  })
+
+  it('releases both session pins after a failed reused login so another attempt or removal can proceed', async () => {
+    const reg = registry()
+    await reg.init()
+    const existing = reg.activeId
+    await reg.setCredentialStorage(existing, 'encrypted-file')
+    reg.markIdentity(existing, { name: 'Existing', email: 'same@example.invalid', dsid: '' })
+    const draft = reg.add()
+    await expect(reg.withLoginSession(draft.id, 'same@example.invalid', async () => {
+      throw new Error('synthetic login failure')
+    })).rejects.toThrow('synthetic login failure')
+    expect(reg.activeId).toBe(draft.id)
+    expect(await reg.withLoginSession(draft.id, 'same@example.invalid', async (id) => id)).toBe(existing)
+    await expect(reg.remove(draft.id)).resolves.toMatchObject({ removedDir: true })
+    await expect(reg.remove(existing)).resolves.toMatchObject({ removedDir: true })
   })
 })
 

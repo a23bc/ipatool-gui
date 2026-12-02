@@ -62,6 +62,13 @@ export function AuthModal(): ReactNode {
   const [checking, setChecking] = useState(false)
   const [showEmails, setShowEmails] = useState(false)
   const emailBoxRef = useRef<HTMLDivElement>(null)
+  const existingSession = accounts.accounts.find(
+    (view) =>
+      view.id !== targetId &&
+      (view.credentialStorage ?? 'system') === storage.mode &&
+      email.trim() !== '' &&
+      view.email.trim().toLowerCase() === email.trim().toLowerCase(),
+  )
 
   // Reset transient state each time the dialog opens - and scrub the password
   // the moment it closes. The dialog stays mounted while hidden (Modal returns
@@ -143,7 +150,17 @@ export function AuthModal(): ReactNode {
           ),
         ].slice(0, 50),
       })
-      useAppStore.getState().setAccount(result.account)
+      if (result.snapshot) {
+        const snapshot = result.snapshot
+        const active = snapshot.accounts.find(
+          (view) => view.id === snapshot.activeId && view.signedIn,
+        )
+        useAppStore.setState({
+          accounts: snapshot,
+          account: active ? { name: active.name, email: active.email } : null,
+          accountChecked: true,
+        })
+      } else useAppStore.getState().setAccount(result.account)
       setOpen(false)
       toast({
         kind: 'success',
@@ -425,6 +442,11 @@ export function AuthModal(): ReactNode {
                   </span>
                 </label>
 
+                {existingSession ? (
+                  <p className="text-[11.5px] leading-relaxed dim" role="status">
+                    {t('auth.existingSession', { email: existingSession.email })}
+                  </p>
+                ) : null}
                 <p className="text-[11.5px] leading-relaxed faint">{t('auth.slow')}</p>
               </>
             ) : (

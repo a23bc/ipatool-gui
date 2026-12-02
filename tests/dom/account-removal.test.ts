@@ -46,7 +46,7 @@ async function openConfirmation(): Promise<void> {
   await act(async () => {
     root.render(createElement(Fragment, null, createElement(AccountManager), createElement(ConfirmDialog)))
   })
-  const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+  const button = [...document.querySelectorAll<HTMLButtonElement>('button')].findLast(
     (node) => node.textContent === '移除' && !node.disabled
   )
   if (!button) throw new Error('Missing remove button')
@@ -70,6 +70,29 @@ describe('account removal feedback', () => {
     expect(useAppStore.getState().accounts).toEqual(removed)
     expect(useAppStore.getState().accountChecked).toBe(true)
     expect(useUiStore.getState().toasts.at(-1)).toMatchObject({ kind: 'success', message: '账户已移除' })
+  })
+
+  it('allows removing the active, final encrypted session and returns to an empty account list', async () => {
+    const only = {
+      ...profile('aonly123', true), name: 'Only account', email: 'only@example.invalid',
+      signedIn: true, credentialStorage: 'encrypted-file' as const,
+    }
+    const single = { ...snapshot, accounts: [only], activeId: only.id }
+    const empty = { ...snapshot, accounts: [], activeId: 'afresh123' }
+    window.api.getAccounts = async () => single
+    remove.mockResolvedValueOnce({ ok: true, data: { snapshot: empty, removedDir: true } })
+    useAppStore.setState({ accounts: single, account: { name: only.name, email: only.email },
+      pendingAddRestoreId: only.id })
+    await openConfirmation()
+    expect(useUiStore.getState().confirm?.body).toContain('可以登录任意 Apple ID')
+    await act(async () => useUiStore.getState().resolveConfirm(true))
+    expect(remove).toHaveBeenCalledExactlyOnceWith(only.id)
+    expect(useAppStore.getState().account).toBeNull()
+    expect(useAppStore.getState().pendingAddRestoreId).toBeNull()
+    expect(document.querySelector('[role=dialog]')?.textContent).toContain('还没有账户')
+    expect([...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === '添加账户',
+    )?.disabled).toBe(false)
   })
 
   it.each([

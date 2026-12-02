@@ -416,6 +416,8 @@ export interface LoginResult {
   account: AccountInfo | null
   message: string
   taskId: string
+  /** Successful GUI sign-ins may reuse an existing session with a different profile id. */
+  snapshot?: AccountsSnapshot
 }
 
 /* ------------------------------------------------------------------ *
