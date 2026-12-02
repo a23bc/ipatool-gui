@@ -30,6 +30,7 @@ export type IpatoolErrorCode =
   | 'session-mismatch'
   | 'profile-required'
   | 'profile-not-found'
+  | 'profile-busy'
   | 'canceled'
   | 'unknown'
 
@@ -63,6 +64,7 @@ export const IPATOOL_ERROR_CODES: readonly IpatoolErrorCode[] = [
   'session-mismatch',
   'profile-required',
   'profile-not-found',
+  'profile-busy',
   'canceled',
   'unknown'
 ]

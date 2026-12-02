@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '@shared/types'
 import { SettingsView } from '@renderer/pages/SettingsView'
 import { useAppStore } from '@renderer/store/app'
@@ -18,6 +18,8 @@ beforeEach(() => {
     ...useAppStore.getState().settings,
     passphraseMode: 'manual',
     keychainPassphrase: '',
+    accounts: [],
+    activeAccountId: '',
   }
   saved = []
   Object.defineProperty(window, 'api', {
@@ -74,6 +76,121 @@ async function typeValue(input: HTMLInputElement, value: string): Promise<void> 
 }
 
 describe('manual keyring passphrase editing', () => {
+  it('switches only the current account and replaces unrelated passphrase controls with encryption guidance', async () => {
+    const profile = {
+      id: 'a1234567',
+      name: 'Example',
+      remark: '',
+      email: 'me@example.com',
+      dsid: '',
+      credentialStore: 'os' as const,
+      passphrase: '',
+      createdAt: 1,
+      lastUsedAt: 1,
+    }
+    settings = { ...settings, accounts: [profile], activeAccountId: profile.id }
+    const snapshot = {
+      accounts: [],
+      activeId: profile.id,
+      credentialSlot: 'file' as const,
+      slotBridge: 'not-needed' as const,
+      slotDetail: '',
+      legacy: null,
+    }
+    useAppStore.setState({ settings, accounts: snapshot })
+    const switchStorage = vi.fn(async () => {
+      settings = {
+        ...settings,
+        accounts: [{ ...profile, email: '', credentialStorage: 'encrypted-file' }],
+      }
+      return snapshot
+    })
+    Object.assign(window.api, {
+      setAccountCredentialStorage: switchStorage,
+      getSettings: async () => settings,
+    })
+    await renderCategory('account')
+    const select = container.querySelector<HTMLSelectElement>('select')!
+    expect(select.value).toBe('system')
+    await act(async () => {
+      select.value = 'encrypted-file'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const engineSelect = container.querySelectorAll<HTMLSelectElement>('select')[1]!
+    await act(async () => {
+      engineSelect.value = 'current'
+      engineSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent === useAppStore.getState().t('encryption.enable'))!
+        .click(),
+    )
+    expect(switchStorage).toHaveBeenCalledExactlyOnceWith(profile.id, 'encrypted-file')
+    expect(container.querySelector('input[type=password]')).toBeNull()
+    expect(container.textContent).toContain(
+      useAppStore.getState().t('settings.account.storageEncryptedNote'),
+    )
+    expect(select.value).toBe('encrypted-file')
+    expect(select.disabled).toBe(false)
+  })
+
+  it('keeps the original selection when an incompatible engine rejects the switch', async () => {
+    const id = 'a1234567'
+    settings = {
+      ...settings,
+      accounts: [
+        {
+          id,
+          name: 'Example',
+          remark: '',
+          email: '',
+          dsid: '',
+          credentialStore: 'unknown',
+          passphrase: '',
+          createdAt: 1,
+          lastUsedAt: 1,
+        },
+      ],
+      activeAccountId: id,
+    }
+    useAppStore.setState({
+      settings,
+      accounts: { ...useAppStore.getState().accounts, activeId: id },
+    })
+    Object.assign(window.api, {
+      setAccountCredentialStorage: vi.fn(async () => {
+        throw new Error('compatible Nightly required')
+      }),
+    })
+    await renderCategory('account')
+    const select = container.querySelector<HTMLSelectElement>('select')!
+    await act(async () => {
+      select.value = 'encrypted-file'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const engineSelect = container.querySelectorAll<HTMLSelectElement>('select')[1]!
+    await act(async () => {
+      engineSelect.value = 'current'
+      engineSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => button.textContent === useAppStore.getState().t('encryption.enable'))!
+        .click(),
+    )
+    expect(select.value).toBe('system')
+    expect(container.querySelector('[role=alert]')).not.toBeNull()
+    await act(async () =>
+      (
+        container.querySelector(
+          '[aria-label="Enable independent encryption"] footer button',
+        ) as HTMLButtonElement
+      ).click(),
+    )
+    expect(select.disabled).toBe(false)
+    expect(container.querySelector('input[type=password]')).not.toBeNull()
+  })
   it('keeps module selection inside the engine section and preserves long engine details', async () => {
     const version = '2.8.1-nightly.20261128.2.1+3b02b4c55576'
     const enginePath = '/Application Support/IPATool GUI/engines/nightly/' + version + '/ipatool'

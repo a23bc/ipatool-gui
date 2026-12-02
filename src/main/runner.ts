@@ -6,7 +6,8 @@
  * - **stdin is closed immediately.** ipatool prompts for a passphrase with
  *   `term.MakeRaw(os.Stdin)`, which *errors* (rather than hangs) when stdin is a
  *   pipe. Closing it guarantees we can never deadlock on a hidden prompt; every
- *   value ipatool might ask for is instead passed as an explicit flag.
+ *   value ipatool might ask for is instead passed as an explicit flag. The
+ *   opt-in encrypted-session protocol writes its one-shot key then closes stdin.
  *
  * - **`\r` is a separator, not whitespace.** The download progress bar rewrites
  *   one line with carriage returns, so splitting only on `\n` would hand the UI
@@ -31,6 +32,8 @@ export type StreamName = 'stdout' | 'stderr'
 
 export interface RunOptions {
   args: string[]
+  /** One-shot encrypted-session key pipe. Never included in argv or environment. */
+  sessionKeyInput?: string
   /** Working directory for the child process. */
   cwd?: string
   /** Extra environment variables (merged over the defaults). */
@@ -153,7 +156,7 @@ export class LineBuffer {
 }
 
 export function startProcess(binary: string, options: RunOptions): RunningProcess {
-  const secrets = options.secrets ?? []
+  const secrets = [...(options.secrets ?? []), options.sessionKeyInput ?? ''].filter(Boolean)
   const scrub = (text: string): string => redactText(text, secrets)
 
   const env: NodeJS.ProcessEnv = {
@@ -275,7 +278,7 @@ export function startProcess(binary: string, options: RunOptions): RunningProces
     // Never let ipatool wait on stdin: closing it turns any hidden prompt into
     // an immediate, diagnosable error instead of a hang.
     child.stdin?.on('error', () => {})
-    child.stdin?.end()
+    child.stdin?.end(options.sessionKeyInput)
 
     child.stdout?.on('data', (chunk: Buffer) => {
       const pushed = stdoutBuffer.push(chunk)

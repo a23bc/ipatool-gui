@@ -1,3 +1,4 @@
+import { BUILD_CHANNELS, isBuildChannel } from '@shared/engine'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { EngineRelease, EngineStatus } from '@shared/types'
 import type { Key } from '@renderer/i18n'
@@ -87,11 +88,11 @@ export function EngineSettings(): ReactNode {
     try {
       const hasUpdate = engineUpdate?.hasUpdate === true && !!engineUpdate.latest
       const target = hasUpdate
-        ? settings.defaultEngine === 'nightly'
-          ? 'nightly'
+        ? isBuildChannel(settings.defaultEngine)
+          ? settings.defaultEngine
           : engineUpdate!.latest!
         : settings.engineVersion
-      if (hasUpdate && settings.defaultEngine !== 'nightly') {
+      if (hasUpdate && !isBuildChannel(settings.defaultEngine)) {
         if (!(await update({ engineVersion: target }))) return
       }
       const status = await install(target, hasUpdate)
@@ -179,17 +180,20 @@ export function EngineSettings(): ReactNode {
         <div className="flex flex-wrap items-center gap-2">
           {engineUpdate?.hasUpdate && engineUpdate.latest ? null : (
             <Select
-              className="w-[170px]"
-              menuMinWidth={170}
+              className="w-[260px]"
+              menuMinWidth={260}
               ariaLabel={t('settings.engine.version')}
               value={settings.engineVersion}
               disabled={installing || engine.state === 'downloading'}
               onChange={(value) => void update({ engineVersion: value })}
               options={[
                 { value: '', label: t('settings.engine.versionLatest') },
-                { value: 'nightly', label: t('settings.routing.nightly') },
+                ...BUILD_CHANNELS.map((channel) => ({
+                  value: channel,
+                  label: t(`settings.routing.${channel}`),
+                })),
                 ...(settings.engineVersion &&
-                settings.engineVersion !== 'nightly' &&
+                !isBuildChannel(settings.engineVersion) &&
                 !releases.some((release) => release.version === settings.engineVersion)
                   ? [{ value: settings.engineVersion, label: settings.engineVersion }]
                   : []),

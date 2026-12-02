@@ -5,7 +5,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import type { Settings } from '@shared/types'
-import { engineModuleForTask, safeEngineSelection } from '@shared/engine'
+import { engineModuleForTask, safeEngineSelection, type BuildChannel } from '@shared/engine'
 import { parseVersion } from '@shared/ipatool/parse'
 
 const state = vi.hoisted(() => ({
@@ -80,7 +80,13 @@ vi.mock('@main/http', () => ({
 }))
 
 import { EngineManager, platformTokens } from '@main/engine'
-import { NIGHTLY_BASE, NIGHTLY_REPO, parseNightlyManifest } from '@main/engine-nightly'
+import {
+  NIGHTLY_BASE,
+  NIGHTLY_REPO,
+  channelBase,
+  parseBuildManifest,
+  parseNightlyManifest,
+} from '@main/engine-nightly'
 import { lookupOnPath } from '@main/paths'
 
 const target = (() => {
@@ -344,4 +350,125 @@ describe('nightly installation and provenance', () => {
       expect(() => parseNightlyManifest(manifest, target)).toThrow()
     }
   })
+})
+
+function publishChannel(
+  channel: BuildChannel,
+  run = 1,
+  embeddedChanges: Record<string, unknown> = {},
+) {
+  const identity = {
+    schema_version: 1,
+    channel,
+    version: '2.8.1-' + channel + '.20261202.' + run + '.1+' + commit.slice(0, 12),
+    upstream_repository: 'majd/ipatool',
+    upstream_ref: channel === 'stable-patch' ? 'v2.8.1' : 'main',
+    upstream_commit: commit,
+    built_at: '2026-12-02T00:00:00Z',
+    build_repository: NIGHTLY_REPO,
+    source_patches: channel === 'nightly' ? [] : ['gui-encrypted-session-v1'],
+    gui_session_protocol: channel === 'nightly' ? 0 : 1,
+    build_recipe_sha256: 'b'.repeat(64),
+  }
+  const bytes = archive({
+    ['bin/ipatool' + (process.platform === 'win32' ? '.exe' : '')]:
+      'ipatool version ' + identity.version,
+    'build-info.json': JSON.stringify({ ...identity, target, ...embeddedChanges }),
+  })
+  const asset = 'ipatool-' + channel + '-' + target + '.tar.gz'
+  const url = channelBase(channel) + '/' + asset
+  const manifest = {
+    ...identity,
+    assets: [
+      {
+        ...identity,
+        target,
+        asset,
+        url,
+        checksum_url: url + '.sha256sum',
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      },
+    ],
+  }
+  state.manifest = manifest
+  state.files.set(url, bytes)
+  state.files.set(url + '.sha256sum', manifest.assets[0]!.sha256 + '  ' + asset)
+  return manifest
+}
+
+describe('three distinct engine build channels', () => {
+  it.each(['stable-patch', 'nightly-patch'] as const)(
+    'installs, caches offline and updates %s without touching ordinary nightly',
+    async (channel) => {
+      const manager = new EngineManager()
+      const plain = await manager.prepareSelection('nightly')
+      const manifest = publishChannel(channel)
+      const installed = await manager.install(channel)
+      expect(installed).toMatchObject({
+        state: 'ready',
+        version: manifest.version,
+        upstreamCommit: commit,
+      })
+      expect(installed.path).toContain('/' + channel + '/')
+      expect(state.settings.defaultEngine).toBe(channel)
+      expect(state.requests).toContain(channelBase(channel) + '/manifest.json')
+      state.manifest = null
+      expect((await new EngineManager().detect()).path).toBe(installed.path)
+      publishChannel(channel, 2)
+      expect((await manager.checkUpdate()).hasUpdate).toBe(true)
+      const updated = await manager.install(channel, true)
+      expect(updated.state).toBe('ready')
+      expect(updated.path).not.toBe(installed.path)
+      expect(await readFile(installed.path!, 'utf8')).toContain(manifest.version)
+      expect(await readFile(plain.path!, 'utf8')).toContain(version())
+      expect((await manager.checkUpdate()).hasUpdate).toBe(false)
+    },
+  )
+
+  it('rejects patch capabilities in ordinary nightly and cross-channel manifests', () => {
+    const patched = publishChannel('nightly-patch')
+    expect(() => parseBuildManifest(patched, target, 'nightly')).toThrow()
+    const plain = publishChannel('nightly')
+    plain.gui_session_protocol = 1
+    plain.source_patches = ['gui-encrypted-session-v1']
+    expect(() => parseBuildManifest(plain, target, 'nightly')).toThrow()
+  })
+
+  it.each(['stable-patch', 'nightly-patch'] as const)(
+    'rejects missing patch provenance inside %s archive',
+    async (channel) => {
+      publishChannel(channel, 1, { source_patches: [], gui_session_protocol: 0 })
+      const result = await new EngineManager().install(channel)
+      expect(result.code).toBe('checksum-mismatch')
+      expect(state.settings.defaultEngine).toBe('')
+    },
+  )
+
+  it('rejects stable patch built from main, absent recipe or asset capability mismatch', () => {
+    const good = publishChannel('stable-patch')
+    for (const changes of [
+      { upstream_ref: 'main' },
+      { gui_session_protocol: 0 },
+      { build_recipe_sha256: '' },
+    ]) {
+      expect(() => parseBuildManifest({ ...good, ...changes }, target, 'stable-patch')).toThrow()
+    }
+    good.assets[0]!.gui_session_protocol = 0
+    expect(() => parseBuildManifest(good, target, 'stable-patch')).toThrow()
+    expect(safeEngineSelection('stable-patch')).toBe('stable-patch')
+    expect(safeEngineSelection('nightly-patch')).toBe('nightly-patch')
+  })
+})
+
+it('checks existing module engines without installing or changing any selection', async () => {
+  state.settings.defaultEngine = 'nightly-patch'
+  state.settings.moduleEngines.search = '2.8.0'
+  const manager = new EngineManager()
+  expect((await manager.detectForTask('search')).state).toBe('missing')
+  expect((await manager.detectForTask('account')).state).toBe('missing')
+  expect(state.downloads).toHaveLength(0)
+  expect(state.requests).toHaveLength(0)
+  expect(state.settings.defaultEngine).toBe('nightly-patch')
+  expect(state.settings.moduleEngines.search).toBe('2.8.0')
 })

@@ -15,7 +15,7 @@ import {
   type EventPayloadMap,
   type FileFilter,
   type RendererApi,
-  type SessionCheck
+  type SessionCheck,
 } from '../shared/ipc'
 import type {
   AccountInfo,
@@ -36,7 +36,7 @@ import type {
   TaskRecord,
   UpdateCheckResult,
   VersionMetadata,
-  VersionsResult
+  VersionsResult,
 } from '../shared/types'
 import type { AppSelector } from '../shared/ipatool/args'
 import type { QueueAction, SearchRequest, PurchasesRequest, EnqueueOptions } from '../shared/ipc'
@@ -66,13 +66,16 @@ const EVENT_CHANNELS: ReadonlySet<string> = new Set<EventChannel>([
   'queue:item-finished',
   'system:theme',
   'window:maximized',
-  'update:state'
+  'update:state',
 ])
 
 const api: RendererApi = {
   getAppInfo: (): Promise<AppInfoPayload> => ipcRenderer.invoke(IPC.AppInfo),
 
-  on<K extends EventChannel>(channel: K, listener: (payload: EventPayloadMap[K]) => void): () => void {
+  on<K extends EventChannel>(
+    channel: K,
+    listener: (payload: EventPayloadMap[K]) => void,
+  ): () => void {
     if (!EVENT_CHANNELS.has(channel as string)) {
       console.warn(`[preload] refused subscription to unknown event channel: ${String(channel)}`)
       return () => {}
@@ -97,17 +100,24 @@ const api: RendererApi = {
   resetSettings: (): Promise<Settings> => ipcRenderer.invoke(IPC.SettingsReset),
 
   getEngineStatus: (): Promise<EngineStatus> => ipcRenderer.invoke(IPC.EngineStatus),
-  detectEngine: (force?: boolean): Promise<EngineStatus> => ipcRenderer.invoke(IPC.EngineDetect, force),
+  detectEngine: (force?: boolean): Promise<EngineStatus> =>
+    ipcRenderer.invoke(IPC.EngineDetect, force),
   installEngine: (version?: string, force?: boolean): Promise<EngineStatus> =>
     ipcRenderer.invoke(IPC.EngineInstall, version, force),
-  listEngineReleases: (): Promise<Operation<EngineRelease[]>> => ipcRenderer.invoke(IPC.EngineReleases),
+  listEngineReleases: (): Promise<Operation<EngineRelease[]>> =>
+    ipcRenderer.invoke(IPC.EngineReleases),
   getEngineSelections: () => ipcRenderer.invoke(IPC.EngineSelections),
   prepareEngine: (selection, refresh) => ipcRenderer.invoke(IPC.EnginePrepare, selection, refresh),
   checkEngineUpdate: () => ipcRenderer.invoke(IPC.EngineCheckUpdate),
   uninstallEngine: (): Promise<EngineStatus> => ipcRenderer.invoke(IPC.EngineUninstall),
   checkAppUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke(IPC.AppCheckUpdate),
 
-  login: (email: string, password: string, authCode?: string, accountId?: string): Promise<LoginResult> =>
+  login: (
+    email: string,
+    password: string,
+    authCode?: string,
+    accountId?: string,
+  ): Promise<LoginResult> =>
     ipcRenderer.invoke(IPC.AuthLogin, email, password, authCode, accountId),
   getAccount: (): Promise<AccountInfo | null> => ipcRenderer.invoke(IPC.AuthAccount),
   refreshAccount: (accountId?: string): Promise<AccountInfo | null> =>
@@ -116,12 +126,17 @@ const api: RendererApi = {
     ipcRenderer.invoke(IPC.AuthRevoke, accountId),
 
   getAccounts: (): Promise<AccountsSnapshot> => ipcRenderer.invoke(IPC.AccountsGet),
-  addAccount: (remark?: string): Promise<AccountsSnapshot> => ipcRenderer.invoke(IPC.AccountsAdd, remark),
+  setAccountCredentialStorage: (id, mode, channel) =>
+    ipcRenderer.invoke(IPC.AccountsStorage, id, mode, channel),
+  addAccount: (remark?: string): Promise<AccountsSnapshot> =>
+    ipcRenderer.invoke(IPC.AccountsAdd, remark),
   activateAccount: (id: string): Promise<{ snapshot: AccountsSnapshot; check: SessionCheck }> =>
     ipcRenderer.invoke(IPC.AccountsActivate, id),
   updateAccount: (id: string, patch: { remark?: string }): Promise<AccountsSnapshot> =>
     ipcRenderer.invoke(IPC.AccountsUpdate, id, patch),
-  removeAccount: (id: string): Promise<{ snapshot: AccountsSnapshot; removedDir: boolean }> =>
+  removeAccount: (
+    id: string,
+  ): Promise<Operation<{ snapshot: AccountsSnapshot; removedDir: boolean }>> =>
     ipcRenderer.invoke(IPC.AccountsRemove, id),
   verifyAccount: (id: string): Promise<{ snapshot: AccountsSnapshot; check: SessionCheck }> =>
     ipcRenderer.invoke(IPC.AccountsVerify, id),
@@ -134,7 +149,7 @@ const api: RendererApi = {
   getVersionMetadata: (
     selector: AppSelector,
     externalVersionID: string,
-    platform?: Platform
+    platform?: Platform,
   ): Promise<Operation<VersionMetadata>> =>
     ipcRenderer.invoke(IPC.StoreVersionMetadata, selector, externalVersionID, platform),
   listPurchases: (request?: PurchasesRequest): Promise<Operation<PurchasesResult>> =>
@@ -142,7 +157,8 @@ const api: RendererApi = {
   purchase: (selector: AppSelector, platform?: Platform): Promise<Operation<PurchaseOutcome>> =>
     ipcRenderer.invoke(IPC.StorePurchase, selector, platform),
 
-  enqueue: (options: EnqueueOptions): Promise<string[]> => ipcRenderer.invoke(IPC.QueueEnqueue, options),
+  enqueue: (options: EnqueueOptions): Promise<string[]> =>
+    ipcRenderer.invoke(IPC.QueueEnqueue, options),
   controlQueue: (id: string, action: QueueAction): Promise<void> =>
     ipcRenderer.invoke(IPC.QueueControl, id, action),
   clearFinished: (): Promise<void> => ipcRenderer.invoke(IPC.QueueClearFinished),
@@ -175,7 +191,8 @@ const api: RendererApi = {
   exportTasks: (): Promise<string | null> => ipcRenderer.invoke(IPC.TasksExport),
   cancelTask: (id: string): Promise<void> => ipcRenderer.invoke(IPC.TasksCancel, id),
 
-  runRaw: (request: RawRunRequest): Promise<Operation<string>> => ipcRenderer.invoke(IPC.RunRaw, request),
+  runRaw: (request: RawRunRequest): Promise<Operation<string>> =>
+    ipcRenderer.invoke(IPC.RunRaw, request),
 
   minimize: (): void => {
     ipcRenderer.send(IPC.WindowMinimize)
@@ -188,7 +205,7 @@ const api: RendererApi = {
   },
   setChromeDimmed: (dimmed: boolean): void => {
     ipcRenderer.send(IPC.WindowSetChromeDimmed, dimmed)
-  }
+  },
 }
 
 // Expose as a frozen object so page scripts cannot monkey-patch the bridge.

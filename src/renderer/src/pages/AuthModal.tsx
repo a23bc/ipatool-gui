@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { LoginResult, LoginStatus } from '@shared/types'
+import type { CredentialStorageMode, LoginResult, LoginStatus } from '@shared/types'
 import { useAppStore } from '@renderer/store/app'
 import { refreshChromeDimming, useUiStore } from '@renderer/store/ui'
 import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { Icon, Spinner } from '@renderer/components/Icon'
 import { Modal } from '@renderer/components/Modal'
+import { useCredentialStorage } from '@renderer/hooks/useCredentialStorage'
 
 type Step = 'credentials' | 'code'
 
@@ -30,6 +31,8 @@ export function AuthModal(): ReactNode {
   const account = useAppStore((state) => state.account)
   const accounts = useAppStore((state) => state.accounts)
   const settings = useAppStore((state) => state.settings)
+  const platform = useAppStore((state) => state.appInfo?.platform)
+  const storage = useCredentialStorage()
   const updateSettings = useAppStore((state) => state.updateSettings)
   const refreshAccount = useAppStore((state) => state.refreshAccount)
   const revokeAccount = useAppStore((state) => state.revokeAccount)
@@ -94,12 +97,12 @@ export function AuthModal(): ReactNode {
 
   const forgetEmail = async (value: string): Promise<void> => {
     await updateSettings({
-      emailHistory: settings.emailHistory.filter((entry) => entry !== value)
+      emailHistory: settings.emailHistory.filter((entry) => entry !== value),
     })
   }
 
   const submit = async (): Promise<void> => {
-    if (busy) return
+    if (busy || storage.busy) return
     if (email.trim() === '' || password === '') return
 
     setBusy(true)
@@ -111,7 +114,7 @@ export function AuthModal(): ReactNode {
         email.trim(),
         password,
         step === 'code' ? code.trim() : undefined,
-        targetId
+        targetId,
       )
     } catch (error) {
       // The bridge itself failed (main crashed, invoke rejected): roll the UI
@@ -136,13 +139,16 @@ export function AuthModal(): ReactNode {
         emailHistory: [
           signedInEmail,
           ...settings.emailHistory.filter(
-            (entry) => entry.toLowerCase() !== signedInEmail.toLowerCase()
-          )
-        ].slice(0, 50)
+            (entry) => entry.toLowerCase() !== signedInEmail.toLowerCase(),
+          ),
+        ].slice(0, 50),
       })
       useAppStore.getState().setAccount(result.account)
       setOpen(false)
-      toast({ kind: 'success', message: t('auth.success', { email: result.account?.email ?? email }) })
+      toast({
+        kind: 'success',
+        message: t('auth.success', { email: result.account?.email ?? email }),
+      })
       setPassword('')
       setCode('')
       return
@@ -175,7 +181,7 @@ export function AuthModal(): ReactNode {
       toast(
         info
           ? { kind: 'success', message: t('auth.success', { email: info.email }) }
-          : { kind: 'warn', message: t('auth.signedOut') }
+          : { kind: 'warn', message: t('auth.signedOut') },
       )
     } catch (error) {
       toast({ kind: 'error', message: String(error) })
@@ -185,231 +191,283 @@ export function AuthModal(): ReactNode {
   }
 
   return (
-    <Modal
-      open={open}
-      title={step === 'code' ? t('auth.2fa.title') : account ? t('auth.account.title') : t('auth.title')}
-      subtitle={
-        step === 'code'
-          ? t('auth.2fa.body')
-          : account
-            ? undefined
-            : target
-              ? t('auth.subtitleNew', { name: target.name })
-              : t('auth.subtitle')
-      }
-      onClose={() => {
-        setOpen(false)
-        void useAppStore.getState().restoreAccountAfterAuthClose()
-      }}
-      width={440}
-      footer={
-        step === 'code' ? (
-          <>
-            <button type="button" className="btn" onClick={() => setStep('credentials')} disabled={busy}>
-              {t('auth.2fa.resend')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void submit()}
-              disabled={busy || code.trim().length < 4}
-            >
-              {busy ? <Spinner size={13} /> : null}
-              {t('auth.2fa.submit')}
-            </button>
-          </>
-        ) : account ? (
-          <>
-            <button type="button" className="btn" onClick={() => void recheck()} disabled={checking}>
-              {checking ? <Spinner size={13} /> : <Icon name="refresh" size={13} />}
-              {t('auth.account.refresh')}
-            </button>
-            <button type="button" className="btn" onClick={() => setAccountsOpen(true)}>
-              <Icon name="user" size={13} />
-              {t('accounts.manage')}
-            </button>
-            <button type="button" className="btn btn-danger" onClick={() => void revokeAccount(targetId)}>
-              {t('auth.signOut')}
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setOpen(false)
-                void useAppStore.getState().restoreAccountAfterAuthClose()
-              }}
-            >
-              {t('common.cancel')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void submit()}
-              disabled={busy || email.trim() === '' || password === ''}
-            >
-              {busy ? <Spinner size={13} /> : null}
-              {busy ? t('auth.signingIn') : t('auth.submit')}
-            </button>
-          </>
-        )
-      }
-    >
-      {account && step === 'credentials' ? (
-        <dl className="flex flex-col gap-2.5 text-[12.5px]">
-          <div className="flex items-center justify-between gap-3">
-            <dt className="dim">{t('auth.account.name')}</dt>
-            <dd className="truncate font-medium">{account.name || '—'}</dd>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <dt className="dim">{t('auth.account.email')}</dt>
-            <dd className="mono truncate">{account.email}</dd>
-          </div>
-          <div className="divider my-1" />
-          <p className="text-[11.5px] leading-relaxed faint">{t('auth.revoke.body')}</p>
-        </dl>
-      ) : null}
-
-      {!account || step === 'code' ? (
-        <form
-          className="flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void submit()
-          }}
-        >
-          {step === 'credentials' ? (
+    <>
+      <Modal
+        open={open}
+        title={
+          step === 'code'
+            ? t('auth.2fa.title')
+            : account
+              ? t('auth.account.title')
+              : t('auth.title')
+        }
+        subtitle={
+          step === 'code'
+            ? t('auth.2fa.body')
+            : account
+              ? undefined
+              : target
+                ? t('auth.subtitleNew', { name: target.name })
+                : t('auth.subtitle')
+        }
+        onClose={() => {
+          if (storage.busy) return
+          setOpen(false)
+          void useAppStore.getState().restoreAccountAfterAuthClose()
+        }}
+        width={440}
+        footer={
+          step === 'code' ? (
             <>
-              {/* A div, not a label: clicking a suggestion inside a label would
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setStep('credentials')}
+                disabled={busy}
+              >
+                {t('auth.2fa.resend')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void submit()}
+                disabled={busy || code.trim().length < 4}
+              >
+                {busy ? <Spinner size={13} /> : null}
+                {t('auth.2fa.submit')}
+              </button>
+            </>
+          ) : account ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void recheck()}
+                disabled={checking}
+              >
+                {checking ? <Spinner size={13} /> : <Icon name="refresh" size={13} />}
+                {t('auth.account.refresh')}
+              </button>
+              <button type="button" className="btn" onClick={() => setAccountsOpen(true)}>
+                <Icon name="user" size={13} />
+                {t('accounts.manage')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => void revokeAccount(targetId)}
+              >
+                {t('auth.signOut')}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setOpen(false)
+                  void useAppStore.getState().restoreAccountAfterAuthClose()
+                }}
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void submit()}
+                disabled={busy || storage.busy || email.trim() === '' || password === ''}
+              >
+                {busy ? <Spinner size={13} /> : null}
+                {busy ? t('auth.signingIn') : t('auth.submit')}
+              </button>
+            </>
+          )
+        }
+      >
+        {account && step === 'credentials' ? (
+          <dl className="flex flex-col gap-2.5 text-[12.5px]">
+            <div className="flex items-center justify-between gap-3">
+              <dt className="dim">{t('auth.account.name')}</dt>
+              <dd className="truncate font-medium">{account.name || '—'}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="dim">{t('auth.account.email')}</dt>
+              <dd className="mono truncate">{account.email}</dd>
+            </div>
+            <div className="divider my-1" />
+            <p className="text-[11.5px] leading-relaxed faint">{t('auth.revoke.body')}</p>
+          </dl>
+        ) : null}
+
+        {!account || step === 'code' ? (
+          <form
+            className="flex flex-col gap-3"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void submit()
+            }}
+          >
+            {step === 'credentials' ? (
+              <>
+                {/* A div, not a label: clicking a suggestion inside a label would
                   re-focus the input and immediately reopen the list. */}
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[11.5px] font-medium dim">{t('auth.email')}</span>
-                <div ref={emailBoxRef} className="relative">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-medium dim">{t('auth.email')}</span>
+                  <div ref={emailBoxRef} className="relative">
+                    <input
+                      className="input"
+                      // Apple IDs are often phone numbers (e.g. +86…). `type="email"`
+                      // makes the browser reject those before ipatool ever sees them.
+                      type="text"
+                      value={email}
+                      autoComplete="off"
+                      aria-label={t('auth.email')}
+                      placeholder={t('auth.emailPlaceholder')}
+                      role="combobox"
+                      aria-expanded={showEmails && settings.emailHistory.length > 0}
+                      aria-controls="auth-email-history"
+                      aria-autocomplete="list"
+                      onChange={(event) => {
+                        setEmail(event.target.value)
+                        if (settings.emailHistory.length > 0) setShowEmails(true)
+                      }}
+                      onFocus={() => {
+                        if (settings.emailHistory.length > 0) setShowEmails(true)
+                      }}
+                      onClick={() => {
+                        if (settings.emailHistory.length > 0) setShowEmails(true)
+                      }}
+                      disabled={busy}
+                    />
+                    {showEmails && settings.emailHistory.length > 0 ? (
+                      <div
+                        id="auth-email-history"
+                        role="listbox"
+                        className="absolute left-0 right-0 top-full z-20 mt-1 max-h-[176px] overflow-y-auto rounded-lg border p-1"
+                        style={{
+                          background: 'var(--bg-elev)',
+                          borderColor: 'var(--border)',
+                          boxShadow: 'var(--shadow)',
+                        }}
+                      >
+                        {settings.emailHistory.map((value) => (
+                          <div
+                            key={value}
+                            className="group flex h-8 items-center rounded px-2 hover:bg-[var(--row-hover)]"
+                          >
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={value === email}
+                              className="mono min-w-0 flex-1 truncate text-left text-[12px]"
+                              onClick={() => {
+                                setEmail(value)
+                                setShowEmails(false)
+                              }}
+                            >
+                              {value}
+                            </button>
+                            <button
+                              type="button"
+                              className="ml-2 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-faint)] opacity-0 transition-opacity hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus:opacity-100 group-hover:opacity-100"
+                              aria-label={t('auth.emailHistoryDelete')}
+                              title={t('auth.emailHistoryDelete')}
+                              onClick={() => void forgetEmail(value)}
+                            >
+                              <Icon name="trash" size={13} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-medium dim">{t('auth.password')}</span>
                   <input
                     className="input"
-                    // Apple IDs are often phone numbers (e.g. +86…). `type="email"`
-                    // makes the browser reject those before ipatool ever sees them.
-                    type="text"
-                    value={email}
-                    autoComplete="off"
-                    aria-label={t('auth.email')}
-                    placeholder={t('auth.emailPlaceholder')}
-                    role="combobox"
-                    aria-expanded={showEmails && settings.emailHistory.length > 0}
-                    aria-controls="auth-email-history"
-                    aria-autocomplete="list"
-                    onChange={(event) => {
-                      setEmail(event.target.value)
-                      if (settings.emailHistory.length > 0) setShowEmails(true)
-                    }}
-                    onFocus={() => {
-                      if (settings.emailHistory.length > 0) setShowEmails(true)
-                    }}
-                    onClick={() => {
-                      if (settings.emailHistory.length > 0) setShowEmails(true)
-                    }}
+                    type="password"
+                    value={password}
+                    autoComplete="current-password"
+                    placeholder={t('auth.passwordPlaceholder')}
+                    onChange={(event) => setPassword(event.target.value)}
                     disabled={busy}
                   />
-                  {showEmails && settings.emailHistory.length > 0 ? (
-                    <div
-                      id="auth-email-history"
-                      role="listbox"
-                      className="absolute left-0 right-0 top-full z-20 mt-1 max-h-[176px] overflow-y-auto rounded-lg border p-1"
-                      style={{
-                        background: 'var(--bg-elev)',
-                        borderColor: 'var(--border)',
-                        boxShadow: 'var(--shadow)'
-                      }}
-                    >
-                      {settings.emailHistory.map((value) => (
-                        <div
-                          key={value}
-                          className="group flex h-8 items-center rounded px-2 hover:bg-[var(--row-hover)]"
-                        >
-                          <button
-                            type="button"
-                            role="option"
-                            aria-selected={value === email}
-                            className="mono min-w-0 flex-1 truncate text-left text-[12px]"
-                            onClick={() => {
-                              setEmail(value)
-                              setShowEmails(false)
-                            }}
-                          >
-                            {value}
-                          </button>
-                          <button
-                            type="button"
-                            className="ml-2 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-faint)] opacity-0 transition-opacity hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus:opacity-100 group-hover:opacity-100"
-                            aria-label={t('auth.emailHistoryDelete')}
-                            title={t('auth.emailHistoryDelete')}
-                            onClick={() => void forgetEmail(value)}
-                          >
-                            <Icon name="trash" size={13} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
+                </label>
 
+                <label className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-medium dim">{t('auth.storage')}</span>
+                  <select
+                    className="input w-full"
+                    aria-label={t('auth.storage')}
+                    value={storage.mode}
+                    disabled={busy || storage.busy || !storage.accountId}
+                    onChange={(event) => {
+                      setFailure(null)
+                      void storage.change(event.target.value as CredentialStorageMode)
+                    }}
+                  >
+                    <option value="system">{t('settings.account.storage.system')}</option>
+                    <option value="encrypted-file">
+                      {t('settings.account.storage.encrypted-file')}
+                    </option>
+                  </select>
+                  <span className="text-[11.5px] leading-relaxed faint">
+                    {storage.busy
+                      ? t('auth.storage.switching')
+                      : storage.mode === 'encrypted-file'
+                        ? t('auth.storage.encryptedNote')
+                        : platform === 'darwin'
+                          ? t('auth.storage.macNote')
+                          : t('auth.storage.systemNote')}
+                  </span>
+                </label>
+
+                <p className="text-[11.5px] leading-relaxed faint">{t('auth.slow')}</p>
+              </>
+            ) : (
               <label className="flex flex-col gap-1.5">
-                <span className="text-[11.5px] font-medium dim">{t('auth.password')}</span>
+                <span className="text-[11.5px] font-medium dim">{t('auth.2fa.placeholder')}</span>
                 <input
-                  className="input"
-                  type="password"
-                  value={password}
-                  autoComplete="current-password"
-                  placeholder={t('auth.passwordPlaceholder')}
-                  onChange={(event) => setPassword(event.target.value)}
+                  className="input input-mono text-center text-[16px] tracking-[0.4em]"
+                  value={code}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={8}
+                  placeholder="······"
+                  onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
                   disabled={busy}
                 />
               </label>
+            )}
 
-              <p className="text-[11.5px] leading-relaxed faint">{t('auth.slow')}</p>
-            </>
-          ) : (
-            <label className="flex flex-col gap-1.5">
-              <span className="text-[11.5px] font-medium dim">{t('auth.2fa.placeholder')}</span>
-              <input
-                className="input input-mono text-center text-[16px] tracking-[0.4em]"
-                value={code}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={8}
-                placeholder="······"
-                onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
-                disabled={busy}
-              />
-            </label>
-          )}
+            {failure ? (
+              // No retry affordance: the failed attempt already left every field
+              // intact, so the button could only re-send what the user is about to
+              // edit anyway - and on a rate limit it invites a retry that cannot
+              // succeed.
+              <ErrorNotice message={failure.message} hint={failure.code} onViewLog={undefined} />
+            ) : null}
 
-          {failure ? (
-            // No retry affordance: the failed attempt already left every field
-            // intact, so the button could only re-send what the user is about to
-            // edit anyway - and on a rate limit it invites a retry that cannot
-            // succeed.
-            <ErrorNotice message={failure.message} hint={failure.code} onViewLog={undefined} />
-          ) : null}
-
-          {failure?.code === 'passphrase-required' ? (
-            <button
-              type="button"
-              className="btn h-[26px] self-start"
-              onClick={() => {
-                setOpen(false)
-                openSettings('account')
-              }}
-            >
-              <Icon name="settings" size={13} />
-              {t('settings.section.account')}
-            </button>
-          ) : null}
-        </form>
-      ) : null}
-    </Modal>
+            {failure?.code === 'passphrase-required' ? (
+              <button
+                type="button"
+                className="btn h-[26px] self-start"
+                onClick={() => {
+                  setOpen(false)
+                  openSettings('account')
+                }}
+              >
+                <Icon name="settings" size={13} />
+                {t('settings.section.account')}
+              </button>
+            ) : null}
+          </form>
+        ) : null}
+      </Modal>
+      {storage.dialog}
+    </>
   )
 }

@@ -5,9 +5,9 @@
  * (temp file + rename) so a crash mid-save cannot corrupt the config.
  *
  * Secrets are encrypted with `safeStorage` (DPAPI on Windows, Keychain on macOS,
- * libsecret on Linux) before touching disk. The Apple ID password is *never*
- * persisted - ipatool keeps its own credentials in its keyring, and this app has
- * no business holding a second copy.
+ * libsecret on Linux) before touching disk. Account snapshots may include the
+ * upstream Apple ID password and are encrypted too. The optional independent
+ * session key remains sealed in memory until an account lease needs it.
  */
 
 import { randomBytes } from 'node:crypto'
@@ -89,6 +89,18 @@ function normalizeAccount(input: unknown): AccountProfile | null {
     credentialStore: CREDENTIAL_STORES.includes(store) ? store : 'unknown',
     // The per-account keychain passphrase, already encrypted with safeStorage.
     passphrase: str('passphrase').slice(0, 4096),
+    credentialStorage: raw.credentialStorage === 'encrypted-file' ? 'encrypted-file' : 'system',
+    encryptedSessionKey: typeof raw.encryptedSessionKey === 'string' && raw.encryptedSessionKey.startsWith(ENCRYPTED_PREFIX)
+      ? raw.encryptedSessionKey.slice(0, 4096) : '',
+    ...(raw.alternateSession && typeof raw.alternateSession === 'object' ? {
+      alternateSession: {
+        name: String((raw.alternateSession as Record<string, unknown>).name ?? '').slice(0, 512),
+        email: String((raw.alternateSession as Record<string, unknown>).email ?? '').slice(0, 512),
+        dsid: String((raw.alternateSession as Record<string, unknown>).dsid ?? '').slice(0, 512),
+        credentialStore: CREDENTIAL_STORES.includes((raw.alternateSession as Record<string, unknown>).credentialStore as CredentialStore)
+          ? (raw.alternateSession as Record<string, unknown>).credentialStore as CredentialStore : 'unknown' as const
+      }
+    } : {}),
     createdAt: Number.isFinite(raw.createdAt) ? Number(raw.createdAt) : Date.now(),
     lastUsedAt: Number.isFinite(raw.lastUsedAt) ? Number(raw.lastUsedAt) : Date.now()
   }
@@ -282,7 +294,7 @@ export class SettingsStore extends EventEmitter {
     return {
       ...this.settings,
       keychainPassphrase: this.settings.keychainPassphrase ? '********' : '',
-      accounts: this.settings.accounts.map((account) => ({ ...account, passphrase: '' }))
+      accounts: this.settings.accounts.map((account) => ({ ...account, passphrase: '', encryptedSessionKey: '' }))
     }
   }
 

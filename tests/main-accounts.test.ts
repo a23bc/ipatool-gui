@@ -24,17 +24,29 @@ const mocks = vi.hoisted(() => ({
   root: '',
   home: '',
   encryptionAvailable: true,
+  failRemoval: false,
   slot: null as string | null,
   bridgeAvailable: true,
   writes: [] as string[],
-  reads: 0
+  reads: 0,
 }))
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    rm: vi.fn(async (...args: Parameters<typeof actual.rm>) => {
+      if (mocks.failRemoval) throw new Error('synthetic disk failure')
+      return actual.rm(...args)
+    }),
+  }
+})
 
 vi.mock('electron', () => ({
   app: {
     getPath: (name: string) => path.join(mocks.root, name),
     isReady: () => false,
-    getLocale: () => 'en-US'
+    getLocale: () => 'en-US',
   },
   safeStorage: {
     isEncryptionAvailable: () => mocks.encryptionAvailable,
@@ -44,8 +56,8 @@ vi.mock('electron', () => ({
       const match = text.match(/^enc<([\s\S]*)>$/)
       if (!match) throw new Error('bad ciphertext')
       return match[1] ?? ''
-    }
-  }
+    },
+  },
 }))
 
 // The legacy-directory test needs a home directory of its own: `~/.ipatool` is
@@ -61,7 +73,7 @@ vi.mock('@main/keyringSlot', () => ({
     kind: 'macos-security',
     tool: '/usr/bin/security',
     available: mocks.bridgeAvailable,
-    detail: 'test bridge'
+    detail: 'test bridge',
   }),
   readSlot: async () => {
     mocks.reads += 1
@@ -71,11 +83,11 @@ vi.mock('@main/keyringSlot', () => ({
     mocks.writes.push(data)
     mocks.slot = data
     return { ok: true, detail: '' }
-  }
+  },
 }))
 
 const accountInfo = vi.hoisted(() => ({
-  impl: async (): Promise<AccountInfo> => ({ name: 'Me', email: 'me@example.com' })
+  impl: async (): Promise<AccountInfo> => ({ name: 'Me', email: 'me@example.com' }),
 }))
 
 vi.mock('@main/api', () => ({
@@ -90,8 +102,8 @@ vi.mock('@main/api', () => ({
     }
   },
   ipatoolApi: {
-    accountInfo: () => accountInfo.impl()
-  }
+    accountInfo: () => accountInfo.impl(),
+  },
 }))
 
 import {
@@ -99,12 +111,13 @@ import {
   AccountRegistry,
   accounts,
   accountsRoot,
+  encryptedStateDirFor,
   homeDirFor,
-  stateDirFor
+  stateDirFor,
 } from '@main/accounts'
 import { ApiError } from '@main/api'
-import { settingsStore } from '@main/settings'
-import { verifySession } from '@main/session'
+import { decryptSecret, settingsStore, SettingsStore } from '@main/settings'
+import { afterLogin, verifySession } from '@main/session'
 
 function registry(): AccountRegistry {
   const store = settingsStore
@@ -121,7 +134,7 @@ function record(over: Record<string, unknown> = {}): string {
     storeFront: '143441-1,29',
     password: 'hunter2',
     pod: 'p1',
-    ...over
+    ...over,
   })
 }
 
@@ -132,6 +145,7 @@ beforeEach(() => {
   // settings save from the previous test would otherwise land here and complain.
   mkdirSync(path.join(mocks.root, 'userData'), { recursive: true })
   mocks.encryptionAvailable = true
+  mocks.failRemoval = false
   mocks.slot = null
   mocks.bridgeAvailable = true
   mocks.writes = []
@@ -143,6 +157,355 @@ function required<T>(value: T | null): T {
   if (value === null) throw new Error('expected a value')
   return value
 }
+
+describe('independent encrypted account sessions', () => {
+  it('inherits encrypted storage for new accounts with a fresh key and without the shared slot', async () => {
+    const reg = registry()
+    await reg.init()
+    const first = reg.activeId
+    await reg.setCredentialStorage(first, 'encrypted-file')
+    reg.markIdentity(first, { name: 'First', email: 'first@example.invalid', dsid: '' })
+    const originalKey = decryptSecret(reg.active().encryptedSessionKey!)
+    const reads = mocks.reads
+    const writes = mocks.writes.length
+    const next = reg.add()
+    expect(next.id).not.toBe(first)
+    expect(next.credentialStorage).toBe('encrypted-file')
+    const nextKey = decryptSecret(next.encryptedSessionKey!)
+    expect(nextKey).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(nextKey).not.toBe(originalKey)
+    const lease = await reg.acquire(next.id, { forLogin: true })
+    expect(lease.encryptedSession).toBe(true)
+    expect(lease.env.XDG_STATE_HOME).toBe(encryptedStateDirFor(next.id))
+    lease.release()
+    expect(mocks.reads).toBe(reads)
+    expect(mocks.writes).toHaveLength(writes)
+    await settingsStore.persistNow()
+    const restored = new SettingsStore()
+    await restored.load()
+    expect(restored.getInternal().accounts.find((p) => p.id === next.id)?.credentialStorage).toBe(
+      'encrypted-file',
+    )
+  })
+
+  it('does not reuse an empty slot with a different storage mode', async () => {
+    const reg = registry()
+    await reg.init()
+    const original = reg.activeId
+    const selected = reg.create('selected')
+    await reg.setCredentialStorage(selected.id, 'encrypted-file')
+    const next = reg.add()
+    expect(next.id).not.toBe(original)
+    expect(next.id).not.toBe(selected.id)
+    expect(next.credentialStorage).toBe('encrypted-file')
+    expect(reg.get(original)?.credentialStorage).toBe('system')
+  })
+
+  it('retains the last account’s storage policy without reusing its encryption key', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    await reg.setCredentialStorage(id, 'encrypted-file')
+    const originalKey = reg.active().encryptedSessionKey
+    await reg.ensureDirs(reg.active())
+    mocks.encryptionAvailable = false
+    await expect(reg.remove(id)).rejects.toThrow('unavailable')
+    expect(reg.activeId).toBe(id)
+    expect((await stat(encryptedStateDirFor(id))).isDirectory()).toBe(true)
+    mocks.encryptionAvailable = true
+    await reg.remove(id)
+    expect(reg.activeId).not.toBe(id)
+    expect(reg.active().credentialStorage).toBe('encrypted-file')
+    expect(reg.active().encryptedSessionKey).not.toBe(originalKey)
+    expect(decryptSecret(reg.active().encryptedSessionKey!)).toMatch(/^[A-Za-z0-9_-]{43}$/)
+  })
+
+  it('does not fall back to system storage if a new encrypted key cannot be protected', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    await reg.setCredentialStorage(id, 'encrypted-file')
+    mocks.encryptionAvailable = false
+    expect(() => reg.create('next')).toThrow('unavailable')
+    expect(reg.list()).toHaveLength(1)
+    expect(reg.activeId).toBe(id)
+    expect(reg.active().credentialStorage).toBe('encrypted-file')
+  })
+
+  it('keeps the account and releases its lock when its directory cannot be removed', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    await reg.setCredentialStorage(id, 'encrypted-file')
+    const sessionDir = encryptedStateDirFor(id)
+    await mkdir(sessionDir, { recursive: true })
+    await writeFile(path.join(sessionDir, 'account.enc'), 'synthetic encrypted data')
+    mocks.failRemoval = true
+    await expect(reg.remove(id)).rejects.toMatchObject({ code: 'disk' })
+    expect(reg.get(id)).not.toBeNull()
+    expect(await readFile(path.join(sessionDir, 'account.enc'), 'utf8')).toBe(
+      'synthetic encrypted data',
+    )
+    mocks.failRemoval = false
+    await expect(reg.remove(id)).resolves.toMatchObject({ removedDir: true })
+    expect(reg.get(id)).toBeNull()
+  })
+
+  it('keeps an account intact while an operation still holds its session', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    await reg.setCredentialStorage(id, 'encrypted-file')
+    const lease = await reg.acquire(id)
+    await expect(reg.remove(id)).rejects.toMatchObject({ code: 'profile-busy' })
+    expect(reg.get(id)).not.toBeNull()
+    lease.release()
+    await expect(reg.remove(id)).resolves.toMatchObject({ removedDir: true })
+    expect(reg.get(id)).toBeNull()
+  })
+  it('preserves both sessions, wraps distinct account keys, and restores each identity on rollback', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    reg.markIdentity(id, { email: 'legacy@example.com', dsid: 'legacy-id', name: 'Original' })
+    const originalDir = stateDirFor(id)
+    await mkdir(path.join(originalDir, 'ipatool'), { recursive: true })
+    await writeFile(path.join(originalDir, 'ipatool', 'cookies'), 'legacy-cookie')
+    await reg.saveSnapshot(reg.active(), record())
+    await reg.setCredentialStorage(id, 'encrypted-file')
+    expect(reg.active()).toMatchObject({ email: '', credentialStorage: 'encrypted-file' })
+    expect(reg.view(reg.active()).credentialStore).toBe('file')
+    const key = decryptSecret(reg.active().encryptedSessionKey!)
+    expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(settingsStore.get().accounts[0]?.encryptedSessionKey).toBe('')
+    const readsBefore = mocks.reads
+    const lease = await reg.acquire(id)
+    expect(lease.encryptedSession).toBe(true)
+    expect(lease.env.XDG_STATE_HOME).toBe(encryptedStateDirFor(id))
+    expect(lease.passphrase).toBe(key)
+    expect(mocks.reads).toBe(readsBefore)
+    lease.release()
+    expect(lease.passphrase).toBe('')
+    reg.markIdentity(id, { email: 'legacy@example.com', dsid: 'encrypted-id', name: 'Encrypted' })
+    await reg.clearSnapshot(reg.active())
+    expect(await reg.readSnapshot(reg.active())).not.toBeNull()
+    await reg.setCredentialStorage(id, 'system')
+    expect(reg.active()).toMatchObject({
+      email: 'legacy@example.com',
+      dsid: 'legacy-id',
+      name: 'Original',
+    })
+    expect(await readFile(path.join(originalDir, 'ipatool', 'cookies'), 'utf8')).toBe(
+      'legacy-cookie',
+    )
+    await reg.setCredentialStorage(id, 'encrypted-file')
+    expect(reg.active()).toMatchObject({ dsid: 'encrypted-id', name: 'Encrypted' })
+    expect(decryptSecret(reg.active().encryptedSessionKey!)).toBe(key)
+    const second = reg.create('second')
+    await reg.setCredentialStorage(second.id, 'encrypted-file')
+    expect(decryptSecret(reg.active().encryptedSessionKey!)).not.toBe(key)
+    await settingsStore.persistNow()
+    const saved = await readFile(settingsStore.filePath, 'utf8')
+    expect(saved).not.toContain(key)
+    const restored = new SettingsStore()
+    restored.init()
+    await restored.load()
+    expect(restored.getInternal().accounts.find((a) => a.id === id)?.credentialStorage).toBe(
+      'encrypted-file',
+    )
+    expect(
+      decryptSecret(restored.getInternal().accounts.find((a) => a.id === id)!.encryptedSessionKey!),
+    ).toBe(key)
+  })
+
+  it('fails closed without OS protection and never changes the legacy passphrase policy', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    mocks.encryptionAvailable = false
+    await expect(reg.setCredentialStorage(id, 'encrypted-file')).rejects.toThrow('unavailable')
+    expect(reg.active().credentialStorage ?? 'system').toBe('system')
+    expect(settingsStore.getInternal().passphraseMode).toBe('auto')
+    mocks.encryptionAvailable = true
+    await reg.setCredentialStorage(id, 'encrypted-file')
+    mocks.encryptionAvailable = false
+    await expect(reg.acquire(id)).rejects.toThrow('unavailable')
+    expect(settingsStore.getInternal().passphraseMode).toBe('auto')
+    mocks.encryptionAvailable = true
+    settingsStore.replaceAccounts(
+      reg.list().map((p) => ({ ...p, encryptedSessionKey: 'enc:v1:broken' })),
+      id,
+    )
+    await expect(reg.acquire(id)).rejects.toThrow('cannot be unlocked')
+    await reg.setCredentialStorage(id, 'system')
+    await expect(reg.setCredentialStorage(id, 'encrypted-file')).rejects.toThrow(
+      'cannot be unlocked',
+    )
+  })
+
+  it('restores the active encrypted profile, key and alternate identity across a settings reload', async () => {
+    const reg = registry()
+    await reg.init()
+    const first = reg.activeId
+    reg.markIdentity(first, { name: 'Legacy Name', email: 'old@example.com', dsid: 'old-id' })
+    await reg.setCredentialStorage(first, 'encrypted-file')
+    reg.markIdentity(first, {
+      name: 'Encrypted Name',
+      email: 'same@example.com',
+      dsid: 'encrypted-id',
+    })
+    reg.setRemark(first, 'encrypted session')
+    const key = reg.get(first)!.encryptedSessionKey
+    const other = reg.create('system session')
+    await reg.setCredentialStorage(other.id, 'system')
+    reg.markIdentity(other.id, {
+      name: 'System Name',
+      email: 'same@example.com',
+      dsid: 'system-id',
+    })
+    reg.activate(first)
+    settingsStore.update({ theme: 'light', emailHistory: ['same@example.com'] })
+    await settingsStore.persistNow()
+    await settingsStore.load()
+    const restarted = new AccountRegistry()
+    await restarted.init()
+    expect(restarted.activeId).toBe(first)
+    expect(restarted.get(first)).toMatchObject({
+      name: 'Encrypted Name',
+      email: 'same@example.com',
+      credentialStorage: 'encrypted-file',
+      encryptedSessionKey: key,
+      remark: 'encrypted session',
+      alternateSession: { name: 'Legacy Name', email: 'old@example.com', dsid: 'old-id' },
+    })
+    expect(restarted.get(other.id)).toMatchObject({
+      name: 'System Name',
+      credentialStorage: 'system',
+      remark: 'system session',
+    })
+    const reads = mocks.reads
+    const lease = await restarted.acquire(first, { touch: false })
+    expect(lease.passphrase).toBe(decryptSecret(key!))
+    expect(lease.encryptedSession).toBe(true)
+    lease.release()
+    expect(mocks.reads).toBe(reads)
+    expect((await restarted.snapshot()).accounts).toHaveLength(2)
+  })
+
+  it('does not generate a replacement key over orphaned encrypted files', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    const dir = path.join(encryptedStateDirFor(id), 'ipatool')
+    await mkdir(dir, { recursive: true })
+    await writeFile(path.join(dir, 'cookies.enc'), 'orphaned ciphertext')
+    await expect(reg.setCredentialStorage(id, 'encrypted-file')).rejects.toThrow('key is missing')
+    expect(await readFile(path.join(dir, 'cookies.enc'), 'utf8')).toBe('orphaned ciphertext')
+  })
+
+  it('serializes one account, keeps other accounts independent, and blocks switching during a lease', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    await reg.setCredentialStorage(id, 'encrypted-file')
+    const first = await reg.acquire(id)
+    let granted = false
+    const waiting = reg.acquire(id).then((lease) => {
+      granted = true
+      return lease
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(granted).toBe(false)
+    await expect(reg.setCredentialStorage(id, 'system')).rejects.toThrow('running commands')
+    const other = reg.create('other')
+    await reg.setCredentialStorage(other.id, 'encrypted-file')
+    const independent = await reg.acquire(other.id)
+    independent.release()
+    first.release()
+    first.release()
+    const second = await waiting
+    expect(granted).toBe(true)
+    second.release()
+    await expect(reg.setCredentialStorage(id, 'system')).resolves.toBeUndefined()
+    await expect(reg.setCredentialStorage(id, 'bad' as never)).rejects.toThrow('Invalid')
+  })
+
+  it('rolls back the selected mode when its key cannot be persisted', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    const persist = vi
+      .spyOn(settingsStore, 'persistNow')
+      .mockRejectedValueOnce(new Error('disk full'))
+    await expect(reg.setCredentialStorage(id, 'encrypted-file')).rejects.toThrow('disk full')
+    expect(reg.active().credentialStorage ?? 'system').toBe('system')
+    persist.mockRestore()
+  })
+
+  it('persists the confirmed Patch routing with encrypted storage and restores both on disk failure', async () => {
+    const reg = registry()
+    await reg.init()
+    const old = {
+      defaultEngine: 'nightly',
+      engineVersion: '2.8.1',
+      moduleEngines: { search: '2.8.0', purchases: '', versions: '', download: 'nightly' },
+    }
+    settingsStore.update(old)
+    const routing = {
+      defaultEngine: 'stable-patch',
+      engineVersion: 'stable-patch',
+      moduleEngines: { search: '', purchases: '', versions: '', download: '' },
+    }
+    const persist = vi
+      .spyOn(settingsStore, 'persistNow')
+      .mockRejectedValueOnce(new Error('disk full'))
+    await expect(reg.setCredentialStorage(reg.activeId, 'encrypted-file', routing)).rejects.toThrow(
+      'disk full',
+    )
+    expect(settingsStore.getInternal()).toMatchObject(old)
+    expect(reg.active().credentialStorage ?? 'system').toBe('system')
+    persist.mockRestore()
+    await reg.setCredentialStorage(reg.activeId, 'encrypted-file', routing)
+    const restored = new SettingsStore()
+    await restored.load()
+    expect(restored.getInternal()).toMatchObject(routing)
+    expect(restored.getInternal().accounts[0]?.credentialStorage).toBe('encrypted-file')
+  })
+
+  it('pins storage until post-command bookkeeping finishes, including errors', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    let complete!: () => void
+    const operation = reg.withSessionOperation(
+      id,
+      () =>
+        new Promise<void>((resolve) => {
+          complete = resolve
+        }),
+    )
+    await expect(reg.setCredentialStorage(id, 'encrypted-file')).rejects.toThrow('running commands')
+    complete()
+    await operation
+    await expect(
+      reg.withSessionOperation(id, async () => {
+        throw new Error('bookkeeping failed')
+      }),
+    ).rejects.toThrow('bookkeeping failed')
+    await reg.setCredentialStorage(id, 'encrypted-file')
+  })
+
+  it('rejects an opposite switch while the first switch is pending', async () => {
+    const reg = registry()
+    await reg.init()
+    const id = reg.activeId
+    const change = reg.setCredentialStorage(id, 'encrypted-file')
+    await expect(reg.setCredentialStorage(id, 'system')).rejects.toThrow('being changed')
+    await expect(reg.withSessionOperation(id, async () => {})).rejects.toThrow('being changed')
+    await change
+    expect(reg.active().credentialStorage).toBe('encrypted-file')
+  })
+})
 
 describe('AccountRegistry: naming and env', () => {
   it('materialises exactly one account on init', async () => {
@@ -344,6 +707,35 @@ describe('AccountRegistry: leases', () => {
     lease.release()
   })
 
+  it('attributes a shared-slot snapshot to the system profile when an encrypted profile has the same Apple ID', async () => {
+    const reg = registry()
+    await reg.init()
+    const encrypted = reg.activeId
+    await reg.setCredentialStorage(encrypted, 'encrypted-file')
+    reg.markIdentity(encrypted, { name: 'Encrypted', email: 'me@example.com', dsid: '12345' })
+    const dormant = record({ passwordToken: 'dormant-system-session' })
+    await reg.saveSnapshot(reg.get(encrypted)!, dormant)
+    const system = reg.create('system copy')
+    await reg.setCredentialStorage(system.id, 'system')
+    reg.markIdentity(system.id, { name: 'System', email: 'me@example.com', dsid: '12345' })
+    reg.setCredentialStore(system.id, 'os')
+    const target = reg.create('different account')
+    reg.markIdentity(target.id, { name: 'Other', email: 'other@example.com', dsid: 'other-id' })
+    reg.setCredentialStore(target.id, 'os')
+    const targetRecord = record({
+      email: 'other@example.com',
+      directoryServicesIdentifier: 'other-id',
+    })
+    await reg.saveSnapshot(reg.get(target.id)!, targetRecord)
+    mocks.slot = record({ passwordToken: 'current-system-session' })
+    const current = mocks.slot
+    const lease = await reg.acquire(target.id)
+    lease.release()
+    expect(await reg.readSnapshot(reg.get(encrypted)!)).toBe(dormant)
+    expect(await reg.readSnapshot(reg.get(system.id)!)).toBe(current)
+    expect(mocks.writes.at(-1)).toBe(targetRecord)
+  })
+
   it('refuses to run when the slot holds a foreign session and nothing was saved', async () => {
     const reg = registry()
     await reg.init()
@@ -456,7 +848,7 @@ describe('AccountRegistry: saved records', () => {
 })
 
 describe('AccountRegistry: identity and removal', () => {
-  it('adopts the learned name for an auto-generated label only', async () => {
+  it('updates a learned name while preserving the user-written remark', async () => {
     const reg = registry()
     await reg.init()
     const profile = reg.active()
@@ -466,8 +858,7 @@ describe('AccountRegistry: identity and removal', () => {
 
     reg.setRemark(profile.id, 'work')
     reg.markIdentity(profile.id, { email: 'me2@example.com', dsid: '12345', name: 'Someone' })
-    // A label the user set is never overwritten by a later sign-in.
-    expect(reg.get(profile.id)?.name).toBe('Jane')
+    expect(reg.get(profile.id)?.name).toBe('Someone')
     expect(reg.get(profile.id)?.remark).toBe('work')
   })
 
@@ -573,7 +964,7 @@ describe('verifySession', () => {
         'failed to get account: failed to get item: The specified item could not be found in the keyring',
         'not-signed-in',
         't1',
-        1
+        1,
       )
     }
 
@@ -581,6 +972,74 @@ describe('verifySession', () => {
     const check = await verifySession(id)
     expect(check.status).toBe('signed-out')
     expect(accounts.get(id)?.email).toBe('')
+  })
+
+  it('keeps a remembered identity but clears signed-in UI state when its session is gone', async () => {
+    const id = accounts.create('').id
+    accounts.markIdentity(id, { name: 'Remembered', email: 'me@example.com', dsid: '' })
+    accountInfo.impl = async () => {
+      throw new ApiError('missing', 'not-signed-in', '', 1)
+    }
+    expect((await verifySession(id)).status).toBe('signed-out')
+    expect(accounts.get(id)?.email).toBe('me@example.com')
+    expect((await accounts.snapshot()).accounts.find((a) => a.id === id)?.signedIn).toBe(false)
+    accountInfo.impl = async () => ({ name: 'Current', email: 'me@example.com' })
+    await verifySession(id)
+    expect((await accounts.snapshot()).accounts.find((a) => a.id === id)).toMatchObject({
+      signedIn: true,
+      name: 'Current',
+    })
+  })
+
+  it('saves the new encrypted login identity durably without a previous Apple ID’s DSID', async () => {
+    const id = accounts.create('').id
+    accounts.markIdentity(id, { name: 'Old Name', email: 'old@example.com', dsid: 'old-dsid' })
+    await accounts.setCredentialStorage(id, 'encrypted-file')
+    accounts.markIdentity(id, {
+      name: 'Old Encrypted Name',
+      email: 'old@example.com',
+      dsid: 'old-dsid',
+    })
+    accounts.setRemark(id, 'my note')
+    const sealedKey = accounts.get(id)!.encryptedSessionKey
+    const reads = mocks.reads
+    await afterLogin(id, { name: 'New Name', email: 'new@example.com' })
+    const restored = new SettingsStore()
+    await restored.load()
+    expect(restored.getInternal().activeAccountId).toBe(id)
+    expect(restored.getInternal().accounts.find((a) => a.id === id)).toMatchObject({
+      name: 'New Name',
+      email: 'new@example.com',
+      dsid: '',
+      remark: 'my note',
+      credentialStorage: 'encrypted-file',
+      encryptedSessionKey: sealedKey,
+      alternateSession: { name: 'Old Name', email: 'old@example.com', dsid: 'old-dsid' },
+    })
+    expect(mocks.reads).toBe(reads)
+  })
+
+  it('captures the newly logged-in OS identity and retains an unreadable-slot warning', async () => {
+    const id = accounts.create('').id
+    accounts.markIdentity(id, { name: 'Old Name', email: 'old@example.com', dsid: 'old-dsid' })
+    accounts.setCredentialStore(id, 'os')
+    mocks.slot = record({
+      email: 'new@example.com',
+      name: 'New Name',
+      directoryServicesIdentifier: 'new-dsid',
+    })
+    await afterLogin(id, { name: 'New Name', email: 'new@example.com' })
+    expect(accounts.get(id)).toMatchObject({
+      name: 'New Name',
+      dsid: 'new-dsid',
+      email: 'new@example.com',
+    })
+    expect(await accounts.readSnapshot(accounts.get(id)!)).toBe(mocks.slot)
+    mocks.slot = null
+    await afterLogin(id, { name: 'New Name', email: 'new@example.com' })
+    expect((await accounts.snapshot()).accounts.find((a) => a.id === id)?.conflict).toBe(
+      'unreadable-slot',
+    )
   })
 
   it('flags a session that answers as somebody else', async () => {

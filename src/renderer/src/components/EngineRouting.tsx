@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { EngineModule, EngineRelease, EngineStatus } from '@shared/types'
-import { ENGINE_MODULES } from '@shared/engine'
+import { BUILD_CHANNELS, ENGINE_MODULES, isBuildChannel } from '@shared/engine'
 import { useAppStore } from '@renderer/store/app'
 import { useUiStore } from '@renderer/store/ui'
 import { Field } from './SettingsControls'
@@ -51,7 +51,7 @@ export function EngineRouting({ releases }: { releases: EngineRelease[] }): Reac
   const prepare = async (selection: string): Promise<void> => {
     setBusy((current) => ({ ...current, [selection]: true }))
     try {
-      const status = await window.api.prepareEngine(selection, selection === 'nightly')
+      const status = await window.api.prepareEngine(selection, isBuildChannel(selection))
       setStatuses((current) => ({ ...current, [selection]: status }))
       toast(
         status.state === 'ready'
@@ -82,7 +82,7 @@ export function EngineRouting({ releases }: { releases: EngineRelease[] }): Reac
       busy[effective] || status?.state === 'downloading' || status?.state === 'checking'
     const versions = [
       ...new Set([
-        ...(selected && selected !== 'nightly' ? [selected] : []),
+        ...(selected && !isBuildChannel(selected) ? [selected] : []),
         ...releases.map((release) => release.version),
         '2.8.1',
         '2.8.0',
@@ -108,7 +108,10 @@ export function EngineRouting({ releases }: { releases: EngineRelease[] }): Reac
                 value: '',
                 label: t(isDefault ? 'settings.routing.system' : 'settings.routing.inherit'),
               },
-              { value: 'nightly', label: t('settings.routing.nightly') },
+              ...BUILD_CHANNELS.map((channel) => ({
+                value: channel,
+                label: t(`settings.routing.${channel}`),
+              })),
               ...versions.map((version) => ({ value: version, label: 'v' + version })),
             ]}
             onChange={(value) => {
@@ -134,8 +137,8 @@ export function EngineRouting({ releases }: { releases: EngineRelease[] }): Reac
             >
               {pending ? <Spinner size={12} /> : null}
               {t(
-                effective === 'nightly'
-                  ? 'settings.routing.refreshNightly'
+                isBuildChannel(effective)
+                  ? 'settings.routing.refreshChannel'
                   : 'settings.routing.prepare',
               )}
             </button>

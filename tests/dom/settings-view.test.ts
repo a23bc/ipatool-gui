@@ -397,7 +397,9 @@ describe('settings categories', () => {
     const options = [...document.querySelectorAll('[role="option"]')].map(
       (node) => node.textContent,
     )
-    expect(options).toContain('Nightly (experimental)')
+    expect(options).toContain('Nightly (upstream main, no patches)')
+    expect(options).toContain('Nightly Patch (main + patch)')
+    expect(options).toContain('Stable Patch (release + patch, recommended)')
     expect(options).toContain('2.8.0')
     expect(options).not.toContain('1.0.0')
   })

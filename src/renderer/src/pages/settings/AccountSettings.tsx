@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import type { PassphraseMode } from '@shared/types'
+import type { CredentialStorageMode, PassphraseMode } from '@shared/types'
 import { useAppStore } from '@renderer/store/app'
 import { useUiStore } from '@renderer/store/ui'
+import { useCredentialStorage } from '@renderer/hooks/useCredentialStorage'
 import { Icon } from '@renderer/components/Icon'
 import {
   Field,
@@ -25,6 +26,12 @@ export function AccountSettings(): ReactNode {
   const setAccountsOpen = useUiStore((state) => state.setAccountsOpen)
   // Save replies mask the secret; preserve the characters being typed locally.
   const [passphraseDraft, setPassphraseDraft] = useState('')
+  const {
+    mode: storageMode,
+    busy: storageBusy,
+    change: changeStorage,
+    dialog,
+  } = useCredentialStorage()
 
   return (
     <>
@@ -68,52 +75,75 @@ export function AccountSettings(): ReactNode {
       </Section>
       <Section title={t('settings.group.credentials')}>
         <Field
-          label={t('settings.account.passphrase')}
-          hint={t('settings.account.passphraseHelp')}
+          label={t('settings.account.storage')}
+          hint={t('settings.account.storageHelp')}
           stacked
         >
-          <RadioChoice<PassphraseMode>
-            value={settings.passphraseMode}
-            onChange={(value) => void update({ passphraseMode: value })}
-            options={[
-              { value: 'auto', label: t('settings.account.passphraseMode.auto') },
-              { value: 'manual', label: t('settings.account.passphraseMode.manual') },
-              { value: 'none', label: t('settings.account.passphraseMode.none') },
-            ]}
-          />
-        </Field>
-
-        {settings.passphraseMode === 'manual' ? (
-          <Field
-            label={t('settings.account.passphraseValue')}
-            hint={t('settings.account.passphraseWarning')}
-            stacked
+          <select
+            className="input w-full"
+            aria-label={t('settings.account.storage')}
+            value={storageMode}
+            disabled={storageBusy || !accounts.activeId}
+            onChange={(event) => void changeStorage(event.target.value as CredentialStorageMode)}
           >
-            <TextInput
-              value={passphraseDraft}
-              placeholder={settings.keychainPassphrase === '********' ? '********' : ''}
-              onChange={(value) => {
-                setPassphraseDraft(value)
-                void update({ keychainPassphrase: value })
-              }}
-              type="password"
-              mono
-              className="w-full"
-            />
-          </Field>
-        ) : null}
-
-        {appInfo?.platform === 'darwin' ? (
-          <p className="settings-note">{t('settings.account.macHomeNote')}</p>
+            <option value="system">{t('settings.account.storage.system')}</option>
+            <option value="encrypted-file">{t('settings.account.storage.encrypted-file')}</option>
+          </select>
+        </Field>
+        {storageMode === 'encrypted-file' ? (
+          <p className="settings-note">{t('settings.account.storageEncryptedNote')}</p>
         ) : (
-          <Toggle
-            checked={settings.isolateSessionHome}
-            onChange={(value) => void update({ isolateSessionHome: value })}
-            label={t('settings.account.isolateHome')}
-            hint={t('settings.account.isolateHomeHelp')}
-          />
+          <>
+            <Field
+              label={t('settings.account.passphrase')}
+              hint={t('settings.account.passphraseHelp')}
+              stacked
+            >
+              <RadioChoice<PassphraseMode>
+                value={settings.passphraseMode}
+                onChange={(value) => void update({ passphraseMode: value })}
+                options={[
+                  { value: 'auto', label: t('settings.account.passphraseMode.auto') },
+                  { value: 'manual', label: t('settings.account.passphraseMode.manual') },
+                  { value: 'none', label: t('settings.account.passphraseMode.none') },
+                ]}
+              />
+            </Field>
+
+            {settings.passphraseMode === 'manual' ? (
+              <Field
+                label={t('settings.account.passphraseValue')}
+                hint={t('settings.account.passphraseWarning')}
+                stacked
+              >
+                <TextInput
+                  value={passphraseDraft}
+                  placeholder={settings.keychainPassphrase === '********' ? '********' : ''}
+                  onChange={(value) => {
+                    setPassphraseDraft(value)
+                    void update({ keychainPassphrase: value })
+                  }}
+                  type="password"
+                  mono
+                  className="w-full"
+                />
+              </Field>
+            ) : null}
+
+            {appInfo?.platform === 'darwin' ? (
+              <p className="settings-note">{t('settings.account.macHomeNote')}</p>
+            ) : (
+              <Toggle
+                checked={settings.isolateSessionHome}
+                onChange={(value) => void update({ isolateSessionHome: value })}
+                label={t('settings.account.isolateHome')}
+                hint={t('settings.account.isolateHomeHelp')}
+              />
+            )}
+          </>
         )}
       </Section>
+      {dialog}
     </>
   )
 }

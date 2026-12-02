@@ -238,6 +238,8 @@ describe('macOS security helper', () => {
     const command = securityWriteCommand(RECORD)
     expect(command).toContain('add-generic-password')
     expect(command).toContain('-U')
+    expect(command).not.toContain('-A')
+    expect(command).toContain('-T')
     expect(command).toContain(IPATOOL_KEYCHAIN_SERVICE)
     // JSON's own escapes survive: the interpreter must see the record unchanged.
     expect(command).toContain('directoryServicesIdentifier')

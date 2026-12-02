@@ -202,6 +202,8 @@ function liveAccount(passphrase: string): Parameters<SettingsStore['replaceAccou
       dsid: '',
       credentialStore: 'file',
       passphrase,
+      credentialStorage: 'system',
+      encryptedSessionKey: '',
       createdAt: 1,
       lastUsedAt: 1
     }

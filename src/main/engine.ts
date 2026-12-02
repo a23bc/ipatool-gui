@@ -27,9 +27,26 @@ import { promisify } from 'node:util'
 import { mkdir, rename, rm, writeFile, chmod, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
-import type { EngineDownloadProgress, EngineErrorCode, EngineRelease, EngineStatus, EngineUpdateCheck, TaskKind } from '../shared/types'
-import { engineModuleForTask, safeEngineSelection } from '../shared/engine'
-import { NIGHTLY_BASE, parseNightlyManifest, type NightlyBuild } from './engine-nightly'
+import type {
+  EngineDownloadProgress,
+  EngineErrorCode,
+  EngineRelease,
+  EngineStatus,
+  EngineUpdateCheck,
+  TaskKind,
+} from '../shared/types'
+import {
+  engineModuleForTask,
+  isBuildChannel,
+  safeEngineSelection,
+  type BuildChannel,
+} from '../shared/engine'
+import {
+  channelBase,
+  GUI_SESSION_PATCH,
+  parseBuildManifest,
+  type NightlyBuild,
+} from './engine-nightly'
 import { compareSemver } from '../shared/semver'
 import { safeVersionString } from '../shared/validate'
 import { parseSha256Sum, parseVersion } from '../shared/ipatool/parse'
@@ -41,7 +58,7 @@ import {
   fetchJson,
   fetchText,
   fetchTextWithFinalUrl,
-  HttpError
+  HttpError,
 } from './http'
 import {
   expandUserPath,
@@ -51,7 +68,7 @@ import {
   lookupOnPath,
   managedBinaryPath,
   managedDir,
-  resolveEngine
+  resolveEngine,
 } from './paths'
 import { run } from './runner'
 import { settingsStore } from './settings'
@@ -99,10 +116,7 @@ export function assetNameFor(version: string): string | null {
   return `ipatool-${version}-${tokens.os}-${tokens.arch}.tar.gz`
 }
 
-function status(
-  state: EngineStatus['state'],
-  extra: Partial<EngineStatus> = {}
-): EngineStatus {
+function status(state: EngineStatus['state'], extra: Partial<EngineStatus> = {}): EngineStatus {
   return {
     state,
     path: null,
@@ -111,14 +125,14 @@ function status(
     message: null,
     code: null,
     download: null,
-    ...extra
+    ...extra,
   }
 }
 
 export class EngineError extends Error {
   constructor(
     message: string,
-    readonly code: Exclude<EngineErrorCode, null>
+    readonly code: Exclude<EngineErrorCode, null>,
   ) {
     super(message)
     this.name = 'EngineError'
@@ -135,7 +149,7 @@ const STATUS_THROTTLE_MS = 100
 
 export class EngineManager extends EventEmitter {
   private readonly selections = new Map<string, EngineManager>()
-  private nightly: NightlyBuild | null = null
+  private channelBuild: NightlyBuild | null = null
   private resolutionKey = ''
   private installingDefault: string | null = null
   private current: EngineStatus = status('idle')
@@ -148,18 +162,24 @@ export class EngineManager extends EventEmitter {
 
   constructor(private readonly selection = '') {
     super()
-    if (selection !== '' && safeEngineSelection(selection) !== selection) throw new Error('Invalid engine selection')
+    if (selection !== '' && safeEngineSelection(selection) !== selection)
+      throw new Error('Invalid engine selection')
   }
 
   /** Each selection has its own probe, install lock and immutable executable. */
   private managed(selection: string): EngineManager {
-    if (selection === '' || safeEngineSelection(selection) !== selection) throw new Error('Invalid engine selection')
+    if (selection === '' || safeEngineSelection(selection) !== selection)
+      throw new Error('Invalid engine selection')
     let manager = this.selections.get(selection)
     if (!manager) {
       manager = new EngineManager(selection)
       manager.on('status', (state: EngineStatus) => {
         this.emit('selection-status', { selection, status: state })
-        if (settingsStore.getInternal().defaultEngine === selection || this.installingDefault === selection) this.set(state)
+        if (
+          settingsStore.getInternal().defaultEngine === selection ||
+          this.installingDefault === selection
+        )
+          this.set(state)
       })
       this.selections.set(selection, manager)
     }
@@ -167,19 +187,30 @@ export class EngineManager extends EventEmitter {
   }
 
   private binaryFor(version: string): string {
-    return path.join(app.getPath('userData'), 'engines', this.selection === 'nightly' ? 'nightly' : 'stable',
-      version, isWindows() ? 'ipatool.exe' : 'ipatool')
+    return path.join(
+      app.getPath('userData'),
+      'engines',
+      isBuildChannel(this.selection) ? this.selection : 'stable',
+      version,
+      isWindows() ? 'ipatool.exe' : 'ipatool',
+    )
   }
 
-  private get nightlyPointer(): string {
-    return path.join(app.getPath('userData'), 'engines', 'nightly', 'current.json')
+  private get channelPointer(): string {
+    return path.join(app.getPath('userData'), 'engines', this.selection, 'current.json')
   }
 
   async selectionStatuses(): Promise<Record<string, EngineStatus>> {
     const settings = settingsStore.getInternal()
-    const choices = new Set([settings.defaultEngine, ...Object.values(settings.moduleEngines ?? {})])
-    const entries = await Promise.all([...choices].filter((choice): choice is string => Boolean(choice))
-      .map(async (choice) => [choice, await this.managed(choice).detect()] as const))
+    const choices = new Set([
+      settings.defaultEngine,
+      ...Object.values(settings.moduleEngines ?? {}),
+    ])
+    const entries = await Promise.all(
+      [...choices]
+        .filter((choice): choice is string => Boolean(choice))
+        .map(async (choice) => [choice, await this.managed(choice).detect()] as const),
+    )
     return Object.fromEntries(entries)
   }
 
@@ -191,7 +222,8 @@ export class EngineManager extends EventEmitter {
 
   get state(): EngineStatus {
     const selected = settingsStore.getInternal().defaultEngine
-    if (this.selection === '' && selected && !this.installingDefault) return this.managed(selected).state
+    if (this.selection === '' && selected && !this.installingDefault)
+      return this.managed(selected).state
     return this.current
   }
 
@@ -244,30 +276,56 @@ export class EngineManager extends EventEmitter {
     const selected = settingsStore.getInternal().defaultEngine
     if (this.selection === '') {
       const key = `${selected ?? ''}\0${settingsStore.getInternal().ipatoolPath}`
-      if (key !== this.resolutionKey) { this.current = status('idle'); force = true; this.resolutionKey = key }
+      if (key !== this.resolutionKey) {
+        this.current = status('idle')
+        force = true
+        this.resolutionKey = key
+      }
     }
-    if (this.selection === '' && selected) return this.set(await this.managed(selected).detect(force))
+    if (this.selection === '' && selected)
+      return this.set(await this.managed(selected).detect(force))
     if (!force && this.current.state === 'ready') return this.current
     if (this.detecting) return this.detecting
 
     this.detecting = (async () => {
       this.set(status('checking', { message: null }))
       if (this.selection !== '') {
-        if (this.selection === 'nightly' && !this.nightly) {
+        if (isBuildChannel(this.selection) && !this.channelBuild) {
           try {
-            const cached = JSON.parse(await readFile(this.nightlyPointer, 'utf8')) as unknown
+            const cached = JSON.parse(await readFile(this.channelPointer, 'utf8')) as unknown
             const tokens = platformTokens()
-            if (tokens) this.nightly = parseNightlyManifest(cached, `${tokens.os}-${tokens.arch}`)
-          } catch { /* no verified cached nightly */ }
+            if (tokens)
+              this.channelBuild = parseBuildManifest(
+                cached,
+                `${tokens.os}-${tokens.arch}`,
+                this.selection,
+              )
+          } catch {
+            /* no verified cached nightly */
+          }
         }
-        const version = this.selection === 'nightly' ? this.nightly?.version : this.selection
+        const version = isBuildChannel(this.selection) ? this.channelBuild?.version : this.selection
         const binary = version ? this.binaryFor(version) : null
-        const detected = binary && await isExecutable(binary) ? await this.probeVersion(binary) : null
+        const detected =
+          binary && (await isExecutable(binary)) ? await this.probeVersion(binary) : null
         if (!binary || !detected || detected !== version) {
-          return this.set(status('missing', { code: 'not-found', message: `${this.selection} is not installed` }))
+          return this.set(
+            status('missing', { code: 'not-found', message: `${this.selection} is not installed` }),
+          )
         }
-        return this.set(status('ready', { path: binary, version: detected, source: 'managed',
-          ...(this.nightly ? { upstreamCommit: this.nightly.upstreamCommit, builtAt: this.nightly.builtAt } : {}) }))
+        return this.set(
+          status('ready', {
+            path: binary,
+            version: detected,
+            source: 'managed',
+            ...(this.channelBuild
+              ? {
+                  upstreamCommit: this.channelBuild.upstreamCommit,
+                  builtAt: this.channelBuild.builtAt,
+                }
+              : {}),
+          }),
+        )
       }
       const override = settingsStore.getInternal().ipatoolPath
       const resolved = await resolveEngine(override)
@@ -281,15 +339,15 @@ export class EngineManager extends EventEmitter {
           return this.set(
             status('error', {
               message: `"${override}" is not an ipatool binary; refusing to run it`,
-              code: 'not-executable'
-            })
+              code: 'not-executable',
+            }),
           )
         }
         return this.set(
           status('missing', {
             message: 'ipatool was not found on this machine',
-            code: 'not-found'
-          })
+            code: 'not-found',
+          }),
         )
       }
 
@@ -300,8 +358,8 @@ export class EngineManager extends EventEmitter {
             path: resolved.path,
             source: resolved.source,
             message: `"${resolved.path}" did not respond to --version`,
-            code: 'not-executable'
-          })
+            code: 'not-executable',
+          }),
         )
       }
 
@@ -310,8 +368,8 @@ export class EngineManager extends EventEmitter {
           path: resolved.path,
           version,
           source: resolved.source,
-          message: null
-        })
+          message: null,
+        }),
       )
     })().finally(() => {
       this.detecting = null
@@ -325,7 +383,7 @@ export class EngineManager extends EventEmitter {
       const outcome = await run(binary, {
         args: ['--version'],
         timeoutMs: 15_000,
-        env: this.childEnv()
+        env: this.childEnv(),
       })
       if (outcome.code !== 0 && !outcome.stdout && !outcome.stderr) return null
       return parseVersion(`${outcome.stdout}\n${outcome.stderr}`)
@@ -364,13 +422,14 @@ export class EngineManager extends EventEmitter {
             version,
             publishedAt: release.published_at,
             prerelease: release.prerelease,
-            hasAssetForThisPlatform: asset !== '' && release.assets.some((a) => a.name === asset)
+            hasAssetForThisPlatform: asset !== '' && release.assets.some((a) => a.name === asset),
           }
         })
         .filter((entry) => entry.version !== '')
     } catch {
       const mirror = settingsStore.getInternal().githubMirror.trim()
-      const url = mirror !== '' ? applyMirror(`${REPO_WEB}/releases`, mirror) : `${REPO_WEB}/releases`
+      const url =
+        mirror !== '' ? applyMirror(`${REPO_WEB}/releases`, mirror) : `${REPO_WEB}/releases`
       const { text } = await fetchTextWithFinalUrl(url)
       const tags: string[] = []
       for (const match of text.matchAll(/\/releases\/tag\/v?([\w.-]+)/g)) {
@@ -382,7 +441,7 @@ export class EngineManager extends EventEmitter {
         version,
         publishedAt: null,
         prerelease: /rc|beta|alpha/i.test(version),
-        hasAssetForThisPlatform: tokens !== null
+        hasAssetForThisPlatform: tokens !== null,
       }))
     }
   }
@@ -395,12 +454,23 @@ export class EngineManager extends EventEmitter {
    */
   async checkUpdate(): Promise<EngineUpdateCheck> {
     const current = (this.state.version ?? '').replace(/^v/, '')
-    if (settingsStore.getInternal().defaultEngine === 'nightly') {
+    const channel = settingsStore.getInternal().defaultEngine
+    if (isBuildChannel(channel)) {
       try {
-        const manifest = await this.fetchNightly()
-        return { current, latest: manifest.build.version, hasUpdate: current !== '' && current !== manifest.build.version, error: null }
+        const manifest = await this.fetchBuild(channel)
+        return {
+          current,
+          latest: manifest.build.version,
+          hasUpdate: current !== '' && current !== manifest.build.version,
+          error: null,
+        }
       } catch (error) {
-        return { current, latest: null, hasUpdate: false, error: error instanceof Error ? error.message : String(error) }
+        return {
+          current,
+          latest: null,
+          hasUpdate: false,
+          error: error instanceof Error ? error.message : String(error),
+        }
       }
     }
     try {
@@ -421,7 +491,7 @@ export class EngineManager extends EventEmitter {
         current,
         latest: null,
         hasUpdate: false,
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
       }
     }
   }
@@ -438,13 +508,21 @@ export class EngineManager extends EventEmitter {
     if (this.selection === '') {
       if (this.installing) return this.installing
       this.installing = (async () => {
-        const requested = version ?? (settingsStore.getInternal().defaultEngine || settingsStore.getInternal().engineVersion)
-        const resolved = requested === 'nightly' ? 'nightly' : (await this.resolveVersion(requested)).version
+        const requested =
+          version ??
+          (settingsStore.getInternal().defaultEngine || settingsStore.getInternal().engineVersion)
+        const resolved = isBuildChannel(requested)
+          ? requested
+          : (await this.resolveVersion(requested)).version
         this.installingDefault = resolved
         const installed = await this.prepareSelection(resolved, force)
-        if (installed.state === 'ready') settingsStore.update({ defaultEngine: resolved, engineVersion: resolved })
+        if (installed.state === 'ready')
+          settingsStore.update({ defaultEngine: resolved, engineVersion: resolved })
         return this.set(installed)
-      })().finally(() => { this.installing = null; this.installingDefault = null })
+      })().finally(() => {
+        this.installing = null
+        this.installingDefault = null
+      })
       return this.installing
     }
     if (this.installing) return this.installing
@@ -455,8 +533,8 @@ export class EngineManager extends EventEmitter {
         return this.set(
           status('error', {
             message: `No ipatool build for ${process.platform}/${process.arch}`,
-            code: 'unsupported-arch'
-          })
+            code: 'unsupported-arch',
+          }),
         )
       }
 
@@ -469,10 +547,16 @@ export class EngineManager extends EventEmitter {
           }
         }
 
-        this.set(status('downloading', { download: { received: 0, total: null, percent: null, phase: 'resolve' } }))
-        const nightly = this.selection === 'nightly' ? await this.fetchNightly() : null
+        this.set(
+          status('downloading', {
+            download: { received: 0, total: null, percent: null, phase: 'resolve' },
+          }),
+        )
+        const nightly = isBuildChannel(this.selection)
+          ? await this.fetchBuild(this.selection)
+          : null
         const tag = nightly?.build.version ?? this.selection
-        const urls = nightly ? this.nightlyUrls(nightly.build) : this.assetUrls(tag)
+        const urls = nightly ? this.buildUrls(nightly.build) : this.assetUrls(tag)
 
         if (!urls) {
           throw new EngineError('No ipatool build for this platform', 'unsupported-arch')
@@ -494,7 +578,7 @@ export class EngineManager extends EventEmitter {
           if (!sidecar) {
             throw new EngineError(
               `The checksum file for ${assetName} could not be read; refusing to install an unverified binary`,
-              'checksum-mismatch'
+              'checksum-mismatch',
             )
           }
           // The sidecar names the asset it belongs to. A body that verifies but
@@ -503,19 +587,22 @@ export class EngineManager extends EventEmitter {
           if (sidecar.file !== '' && sidecar.file !== assetName) {
             throw new EngineError(
               `The checksum file describes "${sidecar.file}", not ${assetName}; refusing to install`,
-              'checksum-mismatch'
+              'checksum-mismatch',
             )
           }
           expectedHash = sidecar.hash
           if (nightly && expectedHash !== nightly.build.sha256) {
-            throw new EngineError('Nightly manifest and checksum disagree; retry after publication finishes', 'checksum-mismatch')
+            throw new EngineError(
+              'Engine build manifest and checksum disagree; retry after publication finishes',
+              'checksum-mismatch',
+            )
           }
         } catch (error) {
           if (error instanceof EngineError) throw error
           throw new EngineError(
             `Could not fetch the checksum for ${assetName} (a mirror only proxies the binary, never the checksum): ` +
               `${(error as Error).message}`,
-            'checksum-mismatch'
+            'checksum-mismatch',
           )
         }
 
@@ -530,33 +617,45 @@ export class EngineManager extends EventEmitter {
                   received,
                   total: size,
                   percent: size ? Math.min(100, (received / size) * 100) : null,
-                  phase: 'download'
-                }
-              })
+                  phase: 'download',
+                },
+              }),
             )
-          }
+          },
         })
 
-        this.set(status('downloading', { download: { received: archive.byteLength, total, percent: 100, phase: 'verify' } }))
+        this.set(
+          status('downloading', {
+            download: { received: archive.byteLength, total, percent: 100, phase: 'verify' },
+          }),
+        )
 
         const actualHash = createHash('sha256').update(archive).digest('hex')
         if (expectedHash !== actualHash || (nightly && archive.byteLength !== nightly.build.size)) {
           throw new EngineError(
             `Checksum mismatch: expected ${expectedHash.slice(0, 12)}…, got ${actualHash.slice(0, 12)}…`,
-            'checksum-mismatch'
+            'checksum-mismatch',
           )
         }
 
-        this.set(status('downloading', { download: { received: archive.byteLength, total, percent: 100, phase: 'extract' } }))
+        this.set(
+          status('downloading', {
+            download: { received: archive.byteLength, total, percent: 100, phase: 'extract' },
+          }),
+        )
 
         const binary = await this.extractBinary(archive, tag, nightly?.build)
         const installedVersion = await this.probeVersion(binary)
-        if (installedVersion !== tag) throw new EngineError('Installed engine version does not match the selected build', 'not-executable')
+        if (installedVersion !== tag)
+          throw new EngineError(
+            'Installed engine version does not match the selected build',
+            'not-executable',
+          )
         if (nightly) {
-          const tmp = `${this.nightlyPointer}.${process.pid}.tmp`
+          const tmp = `${this.channelPointer}.${process.pid}.tmp`
           await writeFile(tmp, JSON.stringify(nightly.manifest))
-          await rename(tmp, this.nightlyPointer)
-          this.nightly = nightly.build
+          await rename(tmp, this.channelPointer)
+          this.channelBuild = nightly.build
         }
 
         return this.set(
@@ -564,11 +663,13 @@ export class EngineManager extends EventEmitter {
             path: binary,
             version: installedVersion ?? tag,
             source: 'managed',
-            ...(nightly ? { upstreamCommit: nightly.build.upstreamCommit, builtAt: nightly.build.builtAt } : {}),
+            ...(nightly
+              ? { upstreamCommit: nightly.build.upstreamCommit, builtAt: nightly.build.builtAt }
+              : {}),
             message: mirrored
-                  ? 'Downloaded via the configured GitHub mirror; checksum verified against github.com'
-                  : null
-          })
+              ? 'Downloaded via the configured GitHub mirror; checksum verified against github.com'
+              : null,
+          }),
         )
       } catch (error) {
         if (error instanceof EngineError) {
@@ -576,7 +677,10 @@ export class EngineManager extends EventEmitter {
         }
         if (error instanceof HttpError) {
           return this.set(
-            status('error', { message: describeHttpError(error, API), code: error.status >= 500 ? 'network' : 'download-failed' })
+            status('error', {
+              message: describeHttpError(error, API),
+              code: error.status >= 500 ? 'network' : 'download-failed',
+            }),
           )
         }
         const message = error instanceof Error ? error.message : String(error)
@@ -605,7 +709,9 @@ export class EngineManager extends EventEmitter {
     const explicit = safeVersionString(version.trim().replace(/^v/, ''))
     if (explicit !== '') return { version: explicit, source: 'explicit' }
 
-    const pinned = safeVersionString(settingsStore.getInternal().engineVersion.trim().replace(/^v/, ''))
+    const pinned = safeVersionString(
+      settingsStore.getInternal().engineVersion.trim().replace(/^v/, ''),
+    )
     if (pinned !== '') return { version: pinned, source: 'pinned' }
 
     const discovered = await this.discoverLatest()
@@ -619,7 +725,7 @@ export class EngineManager extends EventEmitter {
     const mirror = settingsStore.getInternal().githubMirror.trim()
     const candidates = [
       mirror !== '' ? applyMirror(`${REPO_WEB}/releases/latest`, mirror) : null,
-      `${REPO_WEB}/releases/latest`
+      `${REPO_WEB}/releases/latest`,
     ]
 
     for (const url of candidates) {
@@ -664,29 +770,44 @@ export class EngineManager extends EventEmitter {
       // Mirroring both would let a malicious mirror serve a tampered binary
       // together with a matching .sha256sum, voiding supply-chain verification.
       checksumUrl: `${base}.sha256sum`,
-      mirrored: downloadUrl !== base
+      mirrored: downloadUrl !== base,
     }
   }
 
-  private async fetchNightly(): Promise<{ build: NightlyBuild; manifest: unknown }> {
+  private async fetchBuild(
+    channel: BuildChannel,
+  ): Promise<{ build: NightlyBuild; manifest: unknown }> {
     const tokens = platformTokens()
-    if (!tokens) throw new EngineError('No nightly build for this platform', 'unsupported-arch')
-    const manifest = await fetchJson<unknown>(`${NIGHTLY_BASE}/manifest.json`)
+    if (!tokens)
+      throw new EngineError('No engine channel build for this platform', 'unsupported-arch')
+    const manifest = await fetchJson<unknown>(`${channelBase(channel)}/manifest.json`)
     try {
-      return { manifest, build: parseNightlyManifest(manifest, `${tokens.os}-${tokens.arch}`) }
+      return {
+        manifest,
+        build: parseBuildManifest(manifest, `${tokens.os}-${tokens.arch}`, channel),
+      }
     } catch (error) {
       throw new EngineError((error as Error).message, 'checksum-mismatch')
     }
   }
 
-  private nightlyUrls(build: NightlyBuild): NonNullable<ReturnType<EngineManager['assetUrls']>> {
-    const base = `${NIGHTLY_BASE}/${build.asset}`
+  private buildUrls(build: NightlyBuild): NonNullable<ReturnType<EngineManager['assetUrls']>> {
+    const base = `${channelBase(build.channel)}/${build.asset}`
     const downloadUrl = applyMirror(base, settingsStore.getInternal().githubMirror.trim())
-    return { assetName: build.asset, downloadUrl, checksumUrl: `${base}.sha256sum`, mirrored: downloadUrl !== base }
+    return {
+      assetName: build.asset,
+      downloadUrl,
+      checksumUrl: `${base}.sha256sum`,
+      mirrored: downloadUrl !== base,
+    }
   }
 
   /** Gunzips, untars and installs the binary into the managed directory. */
-  private async extractBinary(archive: Uint8Array, tag: string, nightly?: NightlyBuild): Promise<string> {
+  private async extractBinary(
+    archive: Uint8Array,
+    tag: string,
+    nightly?: NightlyBuild,
+  ): Promise<string> {
     let entries
     try {
       // Async gunzip: a synchronous 20 MB inflate blocks the main process for
@@ -694,23 +815,52 @@ export class EngineManager extends EventEmitter {
       const raw = await gunzipAsync(Buffer.from(archive))
       entries = parseTar(raw)
     } catch (error) {
-      throw new EngineError(`Could not read the release archive: ${(error as Error).message}`, 'extract-failed')
+      throw new EngineError(
+        `Could not read the release archive: ${(error as Error).message}`,
+        'extract-failed',
+      )
     }
 
     // Release archives nest the binary under `bin/ipatool-<v>-<os>-<arch>[.exe]`.
     const entry =
-      findTarFile(entries, (base) => base.startsWith('ipatool-') && this.matchesBinarySuffix(base)) ??
-      findTarFile(entries, (base) => base.startsWith('ipatool'))
+      findTarFile(
+        entries,
+        (base) => base.startsWith('ipatool-') && this.matchesBinarySuffix(base),
+      ) ?? findTarFile(entries, (base) => base.startsWith('ipatool'))
 
     if (!entry || !entry.data) {
-      throw new EngineError('The release archive did not contain an ipatool binary', 'extract-failed')
+      throw new EngineError(
+        'The release archive did not contain an ipatool binary',
+        'extract-failed',
+      )
     }
     if (nightly) {
       const info = findTarFile(entries, (base) => base === 'build-info.json')
       let metadata: Record<string, unknown> | null = null
-      try { metadata = info?.data ? JSON.parse(Buffer.from(info.data).toString('utf8')) as Record<string, unknown> : null } catch { /* rejected below */ }
-      if (!metadata || metadata.version !== tag || metadata.upstream_commit !== nightly.upstreamCommit || metadata.target !== nightly.target) {
-        throw new EngineError('Nightly archive has mismatched build provenance', 'checksum-mismatch')
+      try {
+        metadata = info?.data
+          ? (JSON.parse(Buffer.from(info.data).toString('utf8')) as Record<string, unknown>)
+          : null
+      } catch {
+        /* rejected below */
+      }
+      if (
+        !metadata ||
+        metadata.version !== tag ||
+        metadata.upstream_commit !== nightly.upstreamCommit ||
+        metadata.target !== nightly.target ||
+        (metadata.channel !== undefined && metadata.channel !== nightly.channel) ||
+        (nightly.guiSessionProtocol === 1 &&
+          (metadata.channel !== nightly.channel ||
+            metadata.upstream_ref !== nightly.upstreamRef ||
+            metadata.gui_session_protocol !== 1 ||
+            metadata.build_recipe_sha256 !== nightly.recipe ||
+            JSON.stringify(metadata.source_patches) !== JSON.stringify([GUI_SESSION_PATCH])))
+      ) {
+        throw new EngineError(
+          'Engine build archive has mismatched build provenance',
+          'checksum-mismatch',
+        )
       }
     }
 
@@ -721,7 +871,10 @@ export class EngineManager extends EventEmitter {
     if (await isExecutable(target)) {
       const existing = await readFile(target)
       if (!existing.equals(Buffer.from(entry.data))) {
-        throw new EngineError('This build already exists with different bytes; refusing to replace a cached engine', 'checksum-mismatch')
+        throw new EngineError(
+          'This build already exists with different bytes; refusing to replace a cached engine',
+          'checksum-mismatch',
+        )
       }
       return target
     }
@@ -740,7 +893,7 @@ export class EngineManager extends EventEmitter {
       await rm(tmp, { force: true })
       throw new EngineError(
         `Could not install to ${target}: ${(error as Error).message}`,
-        'extract-failed'
+        'extract-failed',
       )
     }
     if (!isWindows()) await chmod(target, 0o755)
@@ -761,6 +914,15 @@ export class EngineManager extends EventEmitter {
     return this.detect(true)
   }
 
+  /** Inspect the effective installed engine without downloading or changing routing. */
+  async detectForTask(kind: TaskKind, args: readonly string[] = []): Promise<EngineStatus> {
+    if (this.selection !== '') return this.detect()
+    const settings = settingsStore.getInternal()
+    const module = engineModuleForTask(kind, args)
+    const selected = (module ? settings.moduleEngines?.[module] : '') || settings.defaultEngine
+    return selected ? this.managed(selected).detect() : this.detect()
+  }
+
   /**
    * Ensures a usable binary exists, installing on demand.
    * Throws EngineError when the app cannot proceed.
@@ -776,13 +938,19 @@ export class EngineManager extends EventEmitter {
     if (detected.state === 'ready' && detected.path) return detected.path
 
     if (settingsStore.getInternal().autoInstallEngine) {
-      const installed = await this.install(this.selection || settingsStore.getInternal().engineVersion)
+      const installed = await this.install(
+        this.selection || settingsStore.getInternal().engineVersion,
+      )
       if (installed.state === 'ready' && installed.path) return installed.path
-      throw new EngineError(installed.message ?? 'Failed to install ipatool', installed.code ?? 'download-failed')
+      throw new EngineError(
+        installed.message ?? 'Failed to install ipatool',
+        installed.code ?? 'download-failed',
+      )
     }
 
     // Last chance: maybe it appeared on PATH since we last looked.
-    const onPath = this.selection === '' ? await lookupOnPath(isWindows() ? 'ipatool.exe' : 'ipatool') : null
+    const onPath =
+      this.selection === '' ? await lookupOnPath(isWindows() ? 'ipatool.exe' : 'ipatool') : null
     if (onPath) {
       const version = await this.probeVersion(onPath)
       if (version) {
@@ -793,7 +961,7 @@ export class EngineManager extends EventEmitter {
 
     throw new EngineError(
       'ipatool is not installed and automatic installation is disabled. Install it (brew install ipatool, or download a release) or enable auto-install in Settings.',
-      'not-found'
+      'not-found',
     )
   }
 
@@ -803,7 +971,7 @@ export class EngineManager extends EventEmitter {
       managedDir: managedDir(),
       userData: app.getPath('userData'),
       platform: `${process.platform}/${process.arch}`,
-      asset: assetNameFor('<version>') ?? 'unsupported'
+      asset: assetNameFor('<version>') ?? 'unsupported',
     }
   }
 }

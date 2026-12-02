@@ -18,6 +18,7 @@
 import type { AccountInfo, AccountsSnapshot } from '../shared/types'
 import { AccountError, accounts } from './accounts'
 import { ApiError, ipatoolApi } from './api'
+import { settingsStore } from './settings'
 
 export type SessionStatus =
   /** The account's own session answered and matches what we recorded. */
@@ -47,6 +48,10 @@ export interface SessionCheck {
  * against.
  */
 export async function verifySession(accountId: string): Promise<SessionCheck> {
+  return accounts.withSessionOperation(accountId, () => verifyPinnedSession(accountId))
+}
+
+async function verifyPinnedSession(accountId: string): Promise<SessionCheck> {
   const profile = accounts.get(accountId)
   if (!profile) {
     throw new AccountError('That account no longer exists', 'profile-not-found')
@@ -58,12 +63,12 @@ export async function verifySession(accountId: string): Promise<SessionCheck> {
     info = await ipatoolApi.accountInfo(accountId)
   } catch (error) {
     if (error instanceof ApiError && error.code === 'not-signed-in') {
+      accounts.markSignedOut(accountId)
       return { status: 'signed-out', account: null, expected, message: 'No session is stored for this account.' }
     }
     // Anything else (engine missing, network down, bad passphrase) is reported as
     // unverifiable rather than as "signed out": they need different fixes, and
     // conflating them once sent users to re-enter a password they already had.
-    accounts.setConflict(accountId, null)
     return {
       status: 'unavailable',
       account: null,
@@ -142,10 +147,14 @@ export async function refreshAll(onlyUnknown = false): Promise<AccountsSnapshot>
  * account is already self-contained and nothing is copied.
  */
 export async function afterLogin(accountId: string, info: AccountInfo): Promise<AccountsSnapshot> {
-  const profile = accounts.get(accountId)
+  let profile = accounts.get(accountId)
   if (!profile) throw new AccountError('That account no longer exists', 'profile-not-found')
 
-  let dsid = profile.dsid
+  // A successful explicit login may replace an old identity. Never retain the
+  // previous Apple ID's DSID or name, or use it to attribute the new slot.
+  let dsid = profile.email.trim().toLowerCase() === info.email.trim().toLowerCase() ? profile.dsid : ''
+  accounts.markIdentity(accountId, { email: info.email, dsid, name: info.name })
+  profile = accounts.get(accountId)!
   if ((await accounts.resolveCredentialStore(profile)) === 'os') {
     if (await accounts.captureSlotIdentity(profile)) {
       // The raw record carries the DirectoryServicesID, which `auth info` does
@@ -154,6 +163,7 @@ export async function afterLogin(accountId: string, info: AccountInfo): Promise<
       const saved = await accounts.readSnapshot(profile)
       const dsidFromRecord = saved ? readDirectoryServicesId(saved) : ''
       if (dsidFromRecord !== '') dsid = dsidFromRecord
+      accounts.markIdentity(accountId, { email: info.email, dsid, name: info.name })
     } else {
       // The account is usable right now, but switching away and back will need a
       // password again - surfaced instead of discovered later.
@@ -161,7 +171,8 @@ export async function afterLogin(accountId: string, info: AccountInfo): Promise<
     }
   }
 
-  accounts.markIdentity(accountId, { email: info.email, dsid, name: info.name })
+  // The next launch must see the identity that the successful login reported.
+  await settingsStore.persistNow()
   return accounts.snapshot()
 }
 

@@ -250,6 +250,15 @@ export interface DownloadRequest {
  * to point at the right account before each use - see `shared/accounts.ts`.
  */
 export type CredentialStore = 'file' | 'os' | 'unknown'
+export type CredentialStorageMode = 'system' | 'encrypted-file'
+
+/** Identity for the inactive storage mode; its session files stay in place. */
+export interface StoredSessionIdentity {
+  name: string
+  email: string
+  dsid: string
+  credentialStore: CredentialStore
+}
 
 /**
  * One App Store account.
@@ -279,6 +288,11 @@ export interface AccountProfile {
    * renderer and never leaves the main process in plaintext.
    */
   passphrase: string
+  /** Optional for older settings; absent means the original upstream backend. */
+  credentialStorage?: CredentialStorageMode
+  /** Already sealed with safeStorage, including in memory. Never sent to the renderer. */
+  encryptedSessionKey?: string
+  alternateSession?: StoredSessionIdentity
   createdAt: number
   lastUsedAt: number
 }
@@ -293,6 +307,7 @@ export interface AccountView {
   signedIn: boolean
   active: boolean
   credentialStore: CredentialStore
+  credentialStorage?: CredentialStorageMode
   /** Absolute session directory ipatool is pointed at for this account. */
   stateDir: string
   createdAt: number

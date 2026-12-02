@@ -7,7 +7,16 @@
  * always receives a code it can localise instead of a stringified stack.
  */
 
-import { BrowserWindow, clipboard, dialog, ipcMain, shell, nativeTheme, app, Notification } from 'electron'
+import {
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  shell,
+  nativeTheme,
+  app,
+  Notification,
+} from 'electron'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -15,13 +24,14 @@ import type {
   AccountInfo,
   AccountsSnapshot,
   AppInfoPayload,
+  CredentialStorageMode,
   DownloadRequest,
   EngineStatus,
   Operation,
   OperationFailure,
   QueueItem,
   RawRunRequest,
-  Settings
+  Settings,
 } from '../shared/types'
 import type { QueueAction, SessionCheck } from '../shared/ipc'
 import { IPC } from '../shared/ipc'
@@ -37,6 +47,7 @@ import { ApiError, ipatoolApi } from './api'
 import { artworkCache } from './artwork'
 import { downloadQueue } from './queue'
 import { engineManager, EngineError } from './engine'
+import { requireEncryptedSessionEngine } from './credential-protocol'
 import { settingsStore } from './settings'
 import { afterLogin, refreshAll, switchTo, verifySession } from './session'
 import { taskRegistry } from './tasks'
@@ -57,7 +68,7 @@ function notificationIconPath(): string | undefined {
   const candidates = [
     path.join(process.resourcesPath, 'icon.png'),
     path.join(app.getAppPath(), 'build', 'icon.png'),
-    path.join(app.getAppPath(), '..', 'build', 'icon.png')
+    path.join(app.getAppPath(), '..', 'build', 'icon.png'),
   ]
   for (const candidate of candidates) {
     try {
@@ -77,17 +88,31 @@ function failure(error: unknown, taskId = ''): OperationFailure {
       hint: error.code,
       code: error.code,
       taskId: error.taskId || taskId,
-      exitCode: error.exitCode
+      exitCode: error.exitCode,
     }
   }
   if (error instanceof AccountError) {
     // Account problems carry the same stable codes the i18n layer already
     // translates (`profile-required`, `profile-not-found`, `session-mismatch`),
     // so they reach the user as an explanation instead of a stack.
-    return { ok: false, error: error.message, hint: error.code, code: error.code, taskId, exitCode: null }
+    return {
+      ok: false,
+      error: error.message,
+      hint: error.code,
+      code: error.code,
+      taskId,
+      exitCode: null,
+    }
   }
   if (error instanceof EngineError) {
-    return { ok: false, error: error.message, hint: error.code, code: error.code, taskId, exitCode: null }
+    return {
+      ok: false,
+      error: error.message,
+      hint: error.code,
+      code: error.code,
+      taskId,
+      exitCode: null,
+    }
   }
   const message = error instanceof Error ? error.message : String(error)
   return { ok: false, error: message, hint: null, code: 'internal', taskId, exitCode: null }
@@ -101,7 +126,7 @@ function ok<T>(data: T, taskId = ''): Operation<T> {
 function wrap<T>(fn: () => Promise<T>): Promise<Operation<T>> {
   return fn().then(
     (data) => ok(data),
-    (error) => failure(error)
+    (error) => failure(error),
   )
 }
 
@@ -127,11 +152,16 @@ const QUEUE_ACTIONS: ReadonlySet<string> = new Set<QueueAction>([
   'move-down',
   'open',
   'reveal',
-  'copy-path'
+  'copy-path',
 ])
 
 /** Read-only ipatool subcommands the raw console may run (see IPC.RunRaw). */
-const RAW_ALLOWED_SUBCOMMANDS = new Set(['search', 'list-versions', 'list-purchases', 'get-version-metadata'])
+const RAW_ALLOWED_SUBCOMMANDS = new Set([
+  'search',
+  'list-versions',
+  'list-purchases',
+  'get-version-metadata',
+])
 const RAW_ALLOWED_AUTH_SUBCOMMANDS = new Set(['info'])
 
 function rawFailure(message: string): OperationFailure {
@@ -156,8 +186,8 @@ function appInfo(): AppInfoPayload {
     paths: {
       userData: app.getPath('userData'),
       downloads: app.getPath('downloads'),
-      documents: app.getPath('documents')
-    }
+      documents: app.getPath('documents'),
+    },
   }
 }
 
@@ -233,11 +263,14 @@ export function registerIpc(): void {
               ...engineManager.state,
               state: 'error' as const,
               message: `"${requested}" is not a valid ipatool version`,
-              code: 'unsupported-arch' as const
-            }
+              code: 'unsupported-arch' as const,
+            },
       )
     }
-    return engineManager.install(version === undefined ? undefined : safeEngineSelection(requested), force === true)
+    return engineManager.install(
+      version === undefined ? undefined : safeEngineSelection(requested),
+      force === true,
+    )
   })
   ipcMain.handle(IPC.EngineSelections, () => engineManager.selectionStatuses())
   ipcMain.handle(IPC.EnginePrepare, (_event, selection: unknown, refresh?: boolean) => {
@@ -246,9 +279,7 @@ export function registerIpc(): void {
     return engineManager.prepareSelection(requested, refresh === true)
   })
   ipcMain.handle(IPC.EngineUninstall, () => engineManager.uninstall())
-  ipcMain.handle(IPC.EngineReleases, () =>
-    wrap(() => engineManager.releases(30))
-  )
+  ipcMain.handle(IPC.EngineReleases, () => wrap(() => engineManager.releases(30)))
   ipcMain.handle(IPC.EngineCheckUpdate, () => engineManager.checkUpdate())
   ipcMain.handle(IPC.AppCheckUpdate, () => checkAppUpdate())
 
@@ -277,26 +308,93 @@ export function registerIpc(): void {
     return publishAccounts()
   })
 
-  ipcMain.handle(IPC.AccountsRemove, async (_e, id: string) => {
-    const accountId = assertAccountId(id)
-    // Removing an account that still owns queued or running downloads would
-    // leave rows that can never start; the queue is the one place that knows.
-    const busy = downloadQueue
-      .snapshot()
-      .items.some(
-        (item) =>
-          item.accountId === accountId && item.state !== 'done' && item.state !== 'canceled' && item.state !== 'error'
+  ipcMain.handle(
+    IPC.AccountsStorage,
+    async (_e, id: string, mode: CredentialStorageMode, channel?: unknown) => {
+      const accountId = assertAccountId(id)
+      if (mode !== 'system' && mode !== 'encrypted-file')
+        throw new Error('Invalid credential storage mode')
+      if (
+        channel !== undefined &&
+        (mode !== 'encrypted-file' || (channel !== 'stable-patch' && channel !== 'nightly-patch'))
+      ) {
+        throw new Error(
+          'Independent encryption requires Stable Patch or Nightly Patch, not ordinary Nightly.',
+        )
+      }
+      if (!accounts.get(accountId))
+        throw new AccountError('That account no longer exists', 'profile-not-found')
+      const busy = downloadQueue
+        .snapshot()
+        .items.some(
+          (item) =>
+            item.accountId === accountId && !['done', 'canceled', 'error'].includes(item.state),
+        )
+      if (busy)
+        throw new Error(
+          'Clear or finish this account’s queued downloads before changing credential storage.',
+        )
+      if (mode === 'encrypted-file') {
+        if (channel) {
+          const prepared = await engineManager.prepareSelection(channel)
+          if (prepared.state !== 'ready' || !prepared.path)
+            throw new Error(prepared.message || 'Could not install the patched engine')
+          await requireEncryptedSessionEngine(prepared.path)
+          // Recheck after downloading: a queue may have started while it was in flight.
+          if (
+            downloadQueue
+              .snapshot()
+              .items.some(
+                (item) =>
+                  item.accountId === accountId &&
+                  !['done', 'canceled', 'error'].includes(item.state),
+              )
+          ) {
+            throw new Error(
+              'Clear or finish this account’s queued downloads before changing credential storage.',
+            )
+          }
+          await accounts.setCredentialStorage(accountId, mode, {
+            defaultEngine: channel,
+            engineVersion: channel,
+            moduleEngines: { search: '', purchases: '', versions: '', download: '' },
+          })
+          await engineManager.detect(true)
+          return publishAccounts()
+        }
+        const binaries = new Set<string>()
+        for (const kind of ['account', 'search', 'purchases', 'versions', 'download'] as const) {
+          const detected = await engineManager.detectForTask(
+            kind,
+            kind === 'account' ? ['auth', 'info'] : [],
+          )
+          if (detected.state !== 'ready' || !detected.path) {
+            throw new Error(
+              `The ${kind} engine is not installed. Download Stable Patch or Nightly Patch before enabling independent encryption.`,
+            )
+          }
+          const binary = detected.path
+          if (!binaries.has(binary)) {
+            await requireEncryptedSessionEngine(binary)
+            binaries.add(binary)
+          }
+        }
+      }
+      await accounts.setCredentialStorage(accountId, mode)
+      return publishAccounts()
+    },
+  )
+
+  ipcMain.handle(IPC.AccountsRemove, (_e, id: string) =>
+    wrap(async () => {
+      const accountId = assertAccountId(id)
+      const removed = await downloadQueue.withAccountRemoval(accountId, () =>
+        accounts.remove(accountId),
       )
-    if (busy) {
-      throw new AccountError(
-        'This account still has downloads in the queue. Remove or clear them first.',
-        'profile-required'
-      )
-    }
-    const removed = await accounts.remove(accountId)
-    const snapshot = await publishAccounts()
-    return { snapshot, removedDir: removed.removedDir }
-  })
+      const snapshot = await publishAccounts()
+      return { snapshot, removedDir: removed.removedDir }
+    }),
+  )
 
   ipcMain.handle(IPC.AccountsVerify, async (_e, id: string) => {
     const accountId = assertAccountId(id)
@@ -314,67 +412,95 @@ export function registerIpc(): void {
     IPC.AuthLogin,
     async (_e, email: string, password: string, authCode?: string, accountId?: string) => {
       const target = accountId === undefined ? accounts.activeId : assertAccountId(accountId)
-      const result = await ipatoolApi.login(String(email ?? ''), String(password ?? ''), authCode, target)
-      if (result.status === 'ok' && result.account) {
-        // Records the learned identity, probes which credential store ipatool
-        // chose, and saves the record when the platform only has one shared slot.
-        await afterLogin(target, result.account).catch(() => undefined)
-        await publishAccounts()
-      }
-      return result
-    }
+      return accounts.withSessionOperation(target, async () => {
+        const result = await ipatoolApi.login(
+          String(email ?? ''),
+          String(password ?? ''),
+          authCode,
+          target,
+        )
+        if (result.status === 'ok' && result.account) {
+          // Records the learned identity, probes which credential store ipatool
+          // chose, and saves the record when the platform only has one shared slot.
+          await afterLogin(target, result.account).catch(() => undefined)
+          await publishAccounts()
+        }
+        return result
+      })
+    },
   )
 
   ipcMain.handle(IPC.AuthAccount, () => currentAccount())
 
   ipcMain.handle(IPC.AuthRefresh, async (_e, accountId?: string) => {
     const target = accountId === undefined ? accounts.activeId : assertAccountId(accountId)
-    const account = await ipatoolApi.accountInfoOrNull(target).catch(() => null)
-    if (account) await afterLogin(target, account).catch(() => undefined)
+    const check = await verifySession(target)
     await publishAccounts()
-    return account
+    return check.status === 'ok' ? check.account : null
   })
 
   ipcMain.handle(IPC.AuthRevoke, async (_e, accountId?: string) => {
     const target = accountId === undefined ? accounts.activeId : assertAccountId(accountId)
-    const result = await wrap(() => ipatoolApi.revoke(target))
-    if (result.ok) {
-      const profile = accounts.get(target)
-      if (profile) {
-        // The saved copy is the same secret ipatool just removed, so keeping it
-        // would leave a usable Apple ID password behind after an explicit sign-out.
-        await accounts.clearSnapshot(profile)
-        accounts.markIdentity(target, { email: '', dsid: '', name: profile.name })
+    return accounts.withSessionOperation(target, async () => {
+      const result = await wrap(() => ipatoolApi.revoke(target))
+      if (result.ok) {
+        const profile = accounts.get(target)
+        if (profile) {
+          // The saved copy is the same secret ipatool just removed, so keeping it
+          // would leave a usable Apple ID password behind after an explicit sign-out.
+          await accounts.clearSnapshot(profile)
+          accounts.markIdentity(target, { email: '', dsid: '', name: profile.name })
+        }
+        await publishAccounts()
       }
-      await publishAccounts()
-    }
-    return result
+      return result
+    })
   })
 
   /* ---------------------------------------------------------------- *
    * store
    * ---------------------------------------------------------------- */
 
-  ipcMain.handle(IPC.StoreSearch, (_e, request: { term: string; limit?: number; platform?: Settings['defaultPlatform'] }) =>
-    wrap(() => ipatoolApi.search(String(request?.term ?? ''), request?.limit, request?.platform))
+  ipcMain.handle(
+    IPC.StoreSearch,
+    (_e, request: { term: string; limit?: number; platform?: Settings['defaultPlatform'] }) =>
+      wrap(() => ipatoolApi.search(String(request?.term ?? ''), request?.limit, request?.platform)),
   )
 
-  ipcMain.handle(IPC.StoreVersions, (_e, selector: { appId?: number; bundleID?: string }, platform?: Settings['defaultPlatform']) =>
-    wrap(() => ipatoolApi.listVersions(selector ?? {}, platform))
+  ipcMain.handle(
+    IPC.StoreVersions,
+    (_e, selector: { appId?: number; bundleID?: string }, platform?: Settings['defaultPlatform']) =>
+      wrap(() => ipatoolApi.listVersions(selector ?? {}, platform)),
   )
 
   ipcMain.handle(
     IPC.StoreVersionMetadata,
-    (_e, selector: { appId?: number; bundleID?: string }, externalVersionID: string, platform?: Settings['defaultPlatform']) =>
-      wrap(() => ipatoolApi.getVersionMetadata(selector ?? {}, String(externalVersionID), platform))
+    (
+      _e,
+      selector: { appId?: number; bundleID?: string },
+      externalVersionID: string,
+      platform?: Settings['defaultPlatform'],
+    ) =>
+      wrap(() =>
+        ipatoolApi.getVersionMetadata(selector ?? {}, String(externalVersionID), platform),
+      ),
   )
 
-  ipcMain.handle(IPC.StorePurchases, (_e, request?: { page?: number; maxResults?: number; platform?: Settings['defaultPlatform'] }) =>
-    wrap(() => ipatoolApi.listPurchases(request?.page ?? 1, request?.maxResults, request?.platform))
+  ipcMain.handle(
+    IPC.StorePurchases,
+    (
+      _e,
+      request?: { page?: number; maxResults?: number; platform?: Settings['defaultPlatform'] },
+    ) =>
+      wrap(() =>
+        ipatoolApi.listPurchases(request?.page ?? 1, request?.maxResults, request?.platform),
+      ),
   )
 
-  ipcMain.handle(IPC.StorePurchase, (_e, selector: { appId?: number; bundleID?: string }, platform?: Settings['defaultPlatform']) =>
-    wrap(() => ipatoolApi.purchase(selector ?? {}, platform))
+  ipcMain.handle(
+    IPC.StorePurchase,
+    (_e, selector: { appId?: number; bundleID?: string }, platform?: Settings['defaultPlatform']) =>
+      wrap(() => ipatoolApi.purchase(selector ?? {}, platform)),
   )
 
   /* ---------------------------------------------------------------- *
@@ -405,7 +531,9 @@ export function registerIpc(): void {
     settingsStore.update({ concurrency: Math.min(8, Math.max(1, Math.round(Number(value) || 1))) })
   })
 
-  ipcMain.handle(IPC.QueueDeletePartial, (_e, id: string) => downloadQueue.deletePartial(String(id)))
+  ipcMain.handle(IPC.QueueDeletePartial, (_e, id: string) =>
+    downloadQueue.deletePartial(String(id)),
+  )
 
   ipcMain.handle(IPC.QueueImport, async () => {
     const win = mainWindow()
@@ -415,8 +543,8 @@ export function registerIpc(): void {
       properties: ['openFile'],
       filters: [
         { name: 'JSON / text', extensions: ['json', 'txt'] },
-        { name: 'All files', extensions: ['*'] }
-      ]
+        { name: 'All files', extensions: ['*'] },
+      ],
     })
     const file = picked.filePaths[0]
     if (picked.canceled || !file) return 0
@@ -435,7 +563,7 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.ArtworkGet, (_e, appId: number, country?: string) =>
     // The country becomes part of the cache file name; normalise it here so an
     // out-of-range value cannot even reach the cache layer.
-    artworkCache.get(Number(appId), safeCountryCode(country)).catch(() => null)
+    artworkCache.get(Number(appId), safeCountryCode(country)).catch(() => null),
   )
   ipcMain.handle(IPC.ArtworkClearCache, () => artworkCache.clear())
 
@@ -448,9 +576,11 @@ export function registerIpc(): void {
     const options: Electron.OpenDialogOptions = {
       title: title ?? 'Choose a folder',
       properties: ['openDirectory', 'createDirectory'],
-      ...(defaultPath ? { defaultPath } : {})
+      ...(defaultPath ? { defaultPath } : {}),
     }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
@@ -459,9 +589,11 @@ export function registerIpc(): void {
     const options: Electron.OpenDialogOptions = {
       title: title ?? 'Choose a file',
       properties: ['openFile'],
-      ...(Array.isArray(filters) && filters.length > 0 ? { filters } : {})
+      ...(Array.isArray(filters) && filters.length > 0 ? { filters } : {}),
     }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
@@ -548,9 +680,11 @@ export function registerIpc(): void {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
     const options: Electron.SaveDialogOptions = {
       title: 'Export activity log',
-      defaultPath: path.join(app.getPath('documents'), `ipatool-gui-log-${stamp}.txt`)
+      defaultPath: path.join(app.getPath('documents'), `ipatool-gui-log-${stamp}.txt`),
     }
-    const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+    const picked = win
+      ? await dialog.showSaveDialog(win, options)
+      : await dialog.showSaveDialog(options)
     if (picked.canceled || !picked.filePath) return null
 
     const lines: string[] = [
@@ -558,10 +692,12 @@ export function registerIpc(): void {
       `exported: ${new Date().toISOString()}`,
       `platform: ${process.platform}/${process.arch}`,
       `engine: ${engineManager.state.path ?? 'not found'} (${engineManager.state.version ?? '?'})`,
-      ''
+      '',
     ]
     for (const task of taskRegistry.list()) {
-      lines.push(`=== [${task.id}] ${task.kind} - ${task.label} - ${task.state} (exit ${task.exitCode ?? '-'}) ===`)
+      lines.push(
+        `=== [${task.id}] ${task.kind} - ${task.label} - ${task.state} (exit ${task.exitCode ?? '-'}) ===`,
+      )
       lines.push(`cmd: ${task.command}`)
       for (const line of task.lines) {
         lines.push(`${new Date(line.t).toISOString()} ${line.stream}/${line.level}: ${line.text}`)
@@ -581,6 +717,11 @@ export function registerIpc(): void {
     if (args.length === 0) {
       return Promise.resolve(rawFailure('No arguments given'))
     }
+    if (args.some((arg) => arg === '--' || /^--gui-/.test(arg))) {
+      return Promise.resolve(
+        rawFailure('GUI session flags and option terminators are reserved for account isolation.'),
+      )
+    }
     // Confused-deputy guard: the raw console is a passthrough for *read-only*
     // commands. Write-side subcommands (auth login/revoke, download --purchase,
     // purchase) must use their dedicated IPC channels, which carry 2FA
@@ -593,13 +734,15 @@ export function registerIpc(): void {
       if (!RAW_ALLOWED_AUTH_SUBCOMMANDS.has(authSub)) {
         return Promise.resolve(
           rawFailure(
-            `Refused: 'auth ${authSub || '...'}' must use the dedicated sign-in / sign-out controls, not the raw console`
-          )
+            `Refused: 'auth ${authSub || '...'}' must use the dedicated sign-in / sign-out controls, not the raw console`,
+          ),
         )
       }
     } else if (!RAW_ALLOWED_SUBCOMMANDS.has(sub)) {
       return Promise.resolve(
-        rawFailure(`Refused: subcommand '${sub}' is not allowed in the raw console (read-only commands only)`)
+        rawFailure(
+          `Refused: subcommand '${sub}' is not allowed in the raw console (read-only commands only)`,
+        ),
       )
     }
     return wrap(() => ipatoolApi.runRaw(args, request?.interactive === true))
@@ -677,7 +820,7 @@ export function registerEventForwarding(): void {
         title: APP_PRODUCT,
         body: `${copy.title} · ${copy.body}`,
         icon: notificationIconPath(),
-        silent: item.state === 'done'
+        silent: item.state === 'done',
       })
       notification.on('click', () => {
         if (item.state === 'done' && item.outputPath) shell.showItemInFolder(item.outputPath)

@@ -156,7 +156,7 @@ describe('engine routing settings', () => {
     expect(container.querySelectorAll('[role="combobox"]')).toHaveLength(5)
     expect(
       [...container.querySelectorAll('button')].filter((button) =>
-        button.textContent?.includes('Get latest Nightly'),
+        button.textContent?.includes('Get latest channel build'),
       ),
     ).toHaveLength(1)
     expect(saved).toEqual([])
@@ -176,7 +176,7 @@ describe('engine routing settings', () => {
     expect(saved[0]).not.toHaveProperty('ipatoolPath')
     expect(container.textContent).toContain('Downloads automatically on first use')
     const refresh = [...container.querySelectorAll('button')].find((node) =>
-      node.textContent?.includes('Get latest Nightly'),
+      node.textContent?.includes('Get latest channel build'),
     )!
     await act(async () => refresh.click())
     expect(prepare).toHaveBeenCalledWith('nightly', true)
@@ -203,7 +203,7 @@ describe('engine routing settings', () => {
     await render()
     await select(4, 'Nightly')
     const refresh = [...container.querySelectorAll('button')].find((node) =>
-      node.textContent?.includes('Get latest Nightly'),
+      node.textContent?.includes('Get latest channel build'),
     )!
     await act(async () => refresh.click())
     expect(container.textContent).toContain('Checksum mismatch')

@@ -8,9 +8,17 @@ export const ENGINE_MODULES: readonly EngineModule[] = [
   'download',
 ]
 
+export const BUILD_CHANNELS = ['stable-patch', 'nightly', 'nightly-patch'] as const
+export type BuildChannel = (typeof BUILD_CHANNELS)[number]
+export type PatchedChannel = Exclude<BuildChannel, 'nightly'>
+
+export function isBuildChannel(value: unknown): value is BuildChannel {
+  return BUILD_CHANNELS.some((channel) => channel === value)
+}
+
 /** Empty means the existing custom/system engine, or inherit for a module. */
 export function safeEngineSelection(value: unknown): string {
-  return value === 'nightly' ? 'nightly' : safeVersionString(value)
+  return isBuildChannel(value) ? value : safeVersionString(value)
 }
 
 export function engineModuleForTask(

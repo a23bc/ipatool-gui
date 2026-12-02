@@ -497,13 +497,26 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   async removeAccount(id) {
     try {
-      const { snapshot } = await window.api.removeAccount(id)
+      const result = await window.api.removeAccount(id)
+      if (!result.ok) {
+        const t = get().t
+        useUiStore.getState().toast({
+          kind: 'error',
+          message: t('accounts.remove.failed'),
+          detail: result.code === 'profile-busy'
+            ? t('errors.profile-busy') + ' ' + t('errors.profile-busy.hint')
+            : result.code === 'disk' ? t('accounts.remove.diskError') : result.error
+        })
+        return false
+      }
+      const { snapshot } = result.data
       set({ accounts: snapshot, account: activeIdentity(snapshot), accountChecked: true })
       return true
     } catch (error) {
       useUiStore.getState().toast({
         kind: 'error',
-        message: error instanceof Error ? error.message : String(error)
+        message: get().t('accounts.remove.failed'),
+        detail: error instanceof Error ? error.message : String(error)
       })
       return false
     }

@@ -19,6 +19,7 @@
  */
 
 import { setTimeout as delay } from 'node:timers/promises'
+import path from 'node:path'
 import type {
   AccountInfo,
   DownloadOutcome,
@@ -67,6 +68,7 @@ import {
 import { secretValuesFromArgs } from '../shared/redact'
 import { accounts } from './accounts'
 import { engineManager } from './engine'
+import { requireEncryptedSessionEngine } from './credential-protocol'
 import { settingsStore } from './settings'
 import { taskRegistry } from './tasks'
 import { startProcess, type RunOutcome, type StreamName } from './runner'
@@ -232,12 +234,19 @@ export class IpatoolApi {
     })
     try {
       options.signal?.throwIfAborted()
+      if (lease.encryptedSession && options.args.some((arg) => arg === '--' || /^--gui-/.test(arg))) {
+        throw new Error('Encrypted session flags and option terminators are reserved for the GUI.')
+      }
+      if (lease.encryptedSession) await requireEncryptedSessionEngine(binary)
+      options.signal?.throwIfAborted()
       const args = withGlobals(options.args, {
         format: 'json',
         verbose: settings.verbose,
         nonInteractive: !options.interactive,
-        keychainPassphrase: lease.passphrase || undefined
+        keychainPassphrase: lease.encryptedSession ? undefined : lease.passphrase || undefined
       })
+      if (lease.encryptedSession) args.push('--gui-encrypted-session-v1', '--gui-state-dir',
+        path.join(lease.env.XDG_STATE_HOME!, 'ipatool'))
 
       const secrets = secretList(lease.passphrase, options.secrets ?? [])
       const handle = taskRegistry.create(options.kind, options.label, args, secrets)
@@ -253,6 +262,7 @@ export class IpatoolApi {
 
       const running = startProcess(binary, {
         args,
+        sessionKeyInput: lease.encryptedSession ? lease.passphrase : undefined,
         cwd: options.cwd,
         timeoutMs: options.timeoutMs,
         secrets,

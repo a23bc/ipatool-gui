@@ -3,6 +3,7 @@ import type { RunOptions, RunOutcome } from '@main/runner'
 
 const state = vi.hoisted(() => ({
   engine: null as Promise<string> | null,
+  encrypted: false,
   lease: null as Promise<void> | null,
   outcome: null as RunOutcome | null,
   release: vi.fn(),
@@ -17,14 +18,16 @@ vi.mock('@main/engine', () => ({
   },
 }))
 vi.mock('@main/settings', () => ({ settingsStore: { getInternal: () => ({ verbose: false }) } }))
+vi.mock('@main/credential-protocol', () => ({ requireEncryptedSessionEngine: vi.fn(async () => {}) }))
 vi.mock('@main/accounts', () => ({
   accounts: {
     acquire: vi.fn(async () => {
       await state.lease
       return {
         account: { id: 'a1234567', email: '' },
-        env: {},
-        passphrase: '',
+        env: state.encrypted ? { XDG_STATE_HOME: '/account/encrypted-state' } : {},
+        passphrase: state.encrypted ? 'A'.repeat(43) : '',
+        encryptedSession: state.encrypted,
         release: state.release,
       }
     }),
@@ -52,6 +55,7 @@ vi.mock('@main/runner', () => ({
 import { IpatoolApi } from '@main/api'
 import { accounts } from '@main/accounts'
 import { engineManager } from '@main/engine'
+import { requireEncryptedSessionEngine } from '@main/credential-protocol'
 import { startProcess } from '@main/runner'
 import { taskRegistry } from '@main/tasks'
 
@@ -75,6 +79,7 @@ beforeEach(() => {
   taskRegistry.clear()
   vi.clearAllMocks()
   state.engine = null
+  state.encrypted = false
   state.lease = null
   state.outcome = null
   state.finish = null
@@ -88,6 +93,52 @@ function payload(value: Record<string, unknown>): void {
 }
 
 describe('typed API results and error propagation', () => {
+  it('keeps login and its 2FA retry on the encrypted protocol', async () => {
+    state.encrypted = true
+    payload({ name: 'Synthetic', email: 'synthetic@example.invalid' })
+    const api = new IpatoolApi()
+    await api.login('synthetic@example.invalid', 'SYNTHETIC', undefined, 'a1234567')
+    await api.login('synthetic@example.invalid', 'SYNTHETIC', '123456', 'a1234567')
+    expect(startProcess).toHaveBeenCalledTimes(2)
+    for (const [, options] of vi.mocked(startProcess).mock.calls) {
+      expect(options.args).toContain('--gui-encrypted-session-v1')
+      expect(options.args).not.toContain('--keychain-passphrase')
+      expect(options.sessionKeyInput).toBe('A'.repeat(43))
+    }
+    expect(accounts.acquire).toHaveBeenNthCalledWith(1, 'a1234567', { touch: true, forLogin: true })
+    expect(accounts.acquire).toHaveBeenNthCalledWith(2, 'a1234567', { touch: true, forLogin: true })
+  })
+
+  it('uses the encrypted-session protocol without putting its key into argv, environment or task history', async () => {
+    state.encrypted = true
+    payload({ name: 'Example', email: 'test@example.com' })
+    await expect(new IpatoolApi().accountInfo()).resolves.toMatchObject({ email: 'test@example.com' })
+    expect(requireEncryptedSessionEngine).toHaveBeenCalledWith('/ipatool')
+    const options = vi.mocked(startProcess).mock.calls[0]![1]
+    expect(options.sessionKeyInput).toBe('A'.repeat(43))
+    expect(options.args).toContain('--gui-encrypted-session-v1')
+    expect(options.args).toContain('/account/encrypted-state/ipatool')
+    expect(options.args).not.toContain('--keychain-passphrase')
+    expect(JSON.stringify(options.args)).not.toContain('A'.repeat(43))
+    expect(JSON.stringify(options.env)).not.toContain('A'.repeat(43))
+    expect(JSON.stringify(taskRegistry.list())).not.toContain('A'.repeat(43))
+    expect(state.release).toHaveBeenCalledOnce()
+  })
+
+  it('blocks an incompatible module engine and releases the account without starting a command', async () => {
+    state.encrypted = true
+    vi.mocked(requireEncryptedSessionEngine).mockRejectedValueOnce(new Error('compatible Nightly required'))
+    await expect(new IpatoolApi().accountInfo()).rejects.toThrow('compatible Nightly')
+    expect(startProcess).not.toHaveBeenCalled()
+    expect(state.release).toHaveBeenCalledOnce()
+  })
+
+  it.each([['auth', 'info', '--'], ['auth', 'info', '--gui-state-dir=/other']])('rejects flags that can escape the encrypted account directory: %s', async (...args) => {
+    state.encrypted = true
+    await expect(new IpatoolApi().runRaw(args as string[], false)).rejects.toThrow('reserved')
+    expect(startProcess).not.toHaveBeenCalled()
+    expect(state.release).toHaveBeenCalledOnce()
+  })
   it('normalizes app search results and uses the server count when present', async () => {
     const api = new IpatoolApi()
     const app = { id: 42, bundleID: 'com.example.app', name: 'App', version: '1', price: 0 }

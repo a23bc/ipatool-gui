@@ -19,6 +19,9 @@ import { Modal } from './Modal'
 
 function CredentialBadge({ view }: { view: AccountView }): ReactNode {
   const t = useAppStore((state) => state.t)
+  if (view.credentialStorage === 'encrypted-file') {
+    return <span className="badge badge-success">{t('accounts.store.encrypted')}</span>
+  }
   if (view.credentialStore === 'file') {
     return <span className="badge badge-success">{t('accounts.store.file')}</span>
   }
@@ -71,7 +74,7 @@ const AccountCard = memo(function AccountCard({
       <div className="flex items-start gap-2">
         <Icon name="user" size={14} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="truncate text-[13px] font-semibold">{view.name || t('accounts.unnamed')}</span>
             {view.active ? <span className="badge badge-accent">{t('accounts.badge.active')}</span> : null}
             <SessionBadge view={view} />
@@ -234,8 +237,13 @@ export function AccountManager(): ReactNode {
       if (await removeAccount(id)) toast({ kind: 'success', message: t('accounts.remove.done') })
     })
 
+  const hasEncrypted = accounts.accounts.some((view) => view.credentialStorage === 'encrypted-file')
+  const identities = accounts.accounts.map((view) => view.email.trim().toLowerCase()).filter(Boolean)
+  const hasDuplicates = new Set(identities).size < identities.length
   const storeNote =
-    accounts.credentialSlot === 'os'
+    hasEncrypted && accounts.credentialSlot === 'os'
+      ? t('accounts.slot.mixed')
+      : accounts.credentialSlot === 'os'
       ? accounts.slotBridge === 'available'
         ? t('accounts.slot.sharedManaged')
         : t('accounts.slot.sharedUnmanaged')
@@ -273,6 +281,7 @@ export function AccountManager(): ReactNode {
     >
       <div className="flex flex-col gap-3">
         <p className="text-[11.5px] leading-relaxed faint">{storeNote}</p>
+        {hasDuplicates ? <p className="text-[11.5px] leading-relaxed dim">{t('accounts.duplicateSessions')}</p> : null}
 
         {accounts.legacy ? (
           <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--warn)' }}>

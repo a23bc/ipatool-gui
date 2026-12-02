@@ -16,6 +16,23 @@ function chunk(text: string): Buffer {
   return Buffer.from(text, 'utf8')
 }
 
+describe('encrypted session key pipe', () => {
+  it('sends the key only through stdin, closes the pipe, and redacts an echoed key', async () => {
+    const key = 'FAKE-SESSION-KEY-FOR-TRANSPORT-TEST-ONLY'
+    const lines: string[] = []
+    const args = ['-e', `let s=''; process.stdin.on('data',x=>s+=x); process.stdin.on('end',()=>{console.log(JSON.stringify({argv:process.argv,env:process.env.SESSION_KEY,key:s}));});`]
+    const result = await startProcess(process.execPath, { args, sessionKeyInput: key, timeoutMs: 5_000,
+      onLine: (line) => lines.push(line) }).promise
+    expect(result.code).toBe(0)
+    expect(result.stdout).not.toContain(key)
+    expect(lines.join('')).not.toContain(key)
+    const parsed = JSON.parse(result.stdout) as { argv: string[]; env?: string; key: string }
+    expect(parsed.key).toBe('••••')
+    expect(parsed.argv.join(' ')).not.toContain(key)
+    expect(parsed.env).toBeUndefined()
+  })
+})
+
 describe('LineBuffer', () => {
   it('emits complete newline-terminated lines', () => {
     const buffer = new LineBuffer()
