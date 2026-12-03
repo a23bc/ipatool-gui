@@ -244,9 +244,9 @@ Windows 产物未签名。
 >
 > | 动作 | 结果 |
 > | --- | --- |
-> | 推送分支 | 仅 `ci.yml` 验证，无产物 |
-> | 推送 `v*` 标签 | 5 个矩阵（win-x64 / mac-x64 / mac-arm64 / linux-x64 / linux-arm64）各自构建，**每个平台+架构一个独立 artifact**；不创建 Release |
-> | Actions → Release → Run workflow | 同上；勾选 `publish` 才会额外创建 **Draft** Release |
+> | 推送普通分支 | 只有 `main` / `master` 分支推送会触发 `ci.yml`；PR 和手动 CI 也会验证，不构建安装包 |
+> | 推送 `v*` 标签 | 5 个矩阵（win-x64 / mac-x64 / mac-arm64 / linux-x64 / linux-arm64）各自构建，**每个平台+架构一个独立 artifact**；全部成功后自动创建 **Draft Release** |
+> | Actions → Release → Run workflow | 默认只构建并上传 artifacts；勾选 `publish` 后创建 **Draft Release** |
 >
 > artifact 按「平台+架构」拆分上传：只想要 Linux x64 时不必把 arm64 或别的平台一起下载。
 >
@@ -273,13 +273,13 @@ Windows 产物未签名。
 > 各平台产物：Windows = NSIS 安装包 + portable 运行包 + portable zip（均 x64）；Linux = deb 安装包 + AppImage 运行包 + AppImage 的 `.zsync` 更新元数据（x64 与 arm64 分开打包）。
 >
 > Draft 不是公开状态，仍需到 Releases 页手动点 Publish 才对外可见。
-> 地下开发阶段只要不勾 `publish`，仓库对外不会留下任何 Release 痕迹。
+> 手动运行工作流时，只有勾选 `publish` 才创建 Draft；推送 `v*` 标签则会自动创建 Draft。
 >
 > 另外注意：`git push origin main` **不会推送标签**；需要标签时必须
 > `git push origin v1.3.2-alpha.1`（或 `--tags`）。
-> 预发布版本直接用带后缀的标签即可（如 `v1.3.2-alpha.1`）：它同样命中 `v*`，
-> 产物一样按平台+架构拆分上传，只是电子包名里会带上 `-alpha.1`。
-> 不想留下任何 tag 时，用 Actions → Release → Run workflow 手动跑一次即可。
+> 目前工作流没有将预发布标签标记为 GitHub Pre-release；候选构建请手动运行工作流，
+> 不勾选 `publish`，检查 Actions artifacts。版本号、检查门槛和 Draft 审核步骤见
+> [发布规则](releasing.md)。
 
 ### 方式二：本地开发
 

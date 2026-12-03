@@ -40,6 +40,8 @@ the official GitHub releases and verifies the published SHA-256.
 | **Purchases** | Paginated apps owned by your Apple ID; multi-select batch download |
 | **Download queue** | Parallel downloads, true pause/resume (HTTP Range), retry, reorder, speed & ETA, persists across restarts |
 | **Multi-account** | Several Apple IDs side by side with one-click switching and isolated sessions |
+| **Credential storage** | Original ipatool backend or per-account encrypted files using a compatible patched engine |
+| **Engine routing** | Choose an ipatool build independently for search, purchases, version lookup and downloads |
 | **Sign-in** | Two-factor authentication (2FA) completed inside the app |
 | **Batch import** | Import text / JSON / App Store links into the download queue |
 | **Activity log** | Full output of every ipatool call, secrets redacted, filter & export |
@@ -90,15 +92,17 @@ AppImage (with a `.zsync` sidecar for AppImageUpdate) and deb packages for x64 /
 2. **Sign in with your Apple ID** (e-mail or phone number). Enter the 2FA code in-app if prompted.
 3. **Search** for an app → open details / versions → **Download**. Items enter the queue where you can pause, resume, and retry.
 
-### Choose an engine per module (unreleased)
+### Choose an engine per module
 
-> Available in development builds only. This feature has not been included in a stable GUI release.
+Open **Settings → ipatool engine → Engine versions by module** to choose a default engine and optional overrides for search, purchased apps, version history / metadata, and downloads / licences. Modules follow the default until overridden; sign-in and account operations always use the default. You can keep using an existing system binary or custom path.
 
-Open **Settings → ipatool engine → Engine versions by module** and expand the section to choose a default engine and separate overrides for search, purchased apps, version history / metadata, and downloads / licences. Modules initially follow the default; sign-in and account operations always use the default. Choose “Auto-detect / custom path” to keep using an existing custom or system binary.
+The picker keeps four sources distinct: upstream official releases, unpatched **Nightly**, **Nightly Patch** (upstream `main` plus our credential-storage patch), and **Stable Patch** (an upstream release plus that patch). The three project-built channels come from [a23bc/ipatool-nightly](https://github.com/a23bc/ipatool-nightly). Patch builds show their source and build details; select the channel and update it explicitly. Builds are cached separately, and running tasks keep the executable they started with. Engine selection by module lets you test upstream regressions or compare versions without changing every operation at once.
 
-The picker includes official releases and **Nightly (experimental)**, built from upstream majd/ipatool main in the public [a23bc/ipatool-nightly](https://github.com/a23bc/ipatool-nightly) repository. Installed nightlies show their full version, source commit and build time. Use “Get latest Nightly” to update explicitly. Missing selections install on first use when automatic installation is enabled; otherwise install them first with the adjacent button.
+### Independent encrypted credential storage
 
-Builds are cached separately under engines/ in the user data directory. Running tasks keep their original executable. Engine versions share account sessions; selecting another version does not isolate sign-in state or guarantee that an upstream bug is fixed.
+In **Settings → Account**, choose **Independent encrypted storage** to use a separate, encrypted credential/session file per account. This requires **Stable Patch** or **Nightly Patch** for the default engine and every module override; incompatible engines are blocked. It can reduce repeated macOS Keychain prompts because ipatool reads the encrypted session file directly.
+
+The tradeoffs are that these are unofficial builds maintained by this project, macOS builds are ad-hoc signed and not notarized, and initial authorization or OS secure-storage prompts can still appear. Encrypted files include the Apple account password: recovery requires the matching local key settings and encrypted files, and a lost key cannot be recreated to decrypt old data. Switching storage creates a separate session and may require signing in again; the original session is kept for rollback. See the in-app explanation before switching.
 
 ### Network tip
 
@@ -133,6 +137,7 @@ More build, test, and release detail: [docs/architecture.md](docs/architecture.m
 | Doc | Contents |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | Multi-account model, pause/resume, progress parsing, security model, packaging & CI, code map |
+| [docs/releasing.md](docs/releasing.md) | Versioning, release gates, platform artifacts, and draft publication process |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Engine not found, macOS keychain and Gatekeeper problems, proxy/network errors |
 | [SECURITY.md](SECURITY.md) | What is in scope, and how to report a vulnerability privately — do not open a public issue |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup, the checks CI runs, where code belongs, what a useful test looks like |
@@ -142,6 +147,7 @@ Worth knowing (details in the docs):
 - **True multi-account isolation** — each account has its own ipatool session directory and sandboxed HOME.
 - **Pause is real pause** — uses ipatool’s HTTP Range resume, not cancel-and-restart.
 - **Credentials are never stored in plaintext** — OS keychain / `safeStorage`; refused rather than written when unavailable.
+- **Independent encrypted storage is optional** — per-account encrypted sessions can reduce repeated Keychain access prompts, with patched unofficial engines and additional recovery/maintenance tradeoffs.
 - **No silent auto-update** — the app can check for a newer release on launch, but it only shows a prompt and opens the release page; unsigned binaries are never downloaded or installed automatically.
 
 ---

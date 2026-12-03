@@ -90,6 +90,11 @@ Two rules that come up in review:
   **not** verify. An honest "untested on macOS" is fine; a silent gap is not.
 - CI must be green. `typecheck`, `test` and `build` all run on every PR.
 
+## Releases
+
+Follow the versioning, validation, artifact review, and Draft publication steps in
+[docs/releasing.md](docs/releasing.md) before preparing a stable release.
+
 ## Licence
 
 By contributing you agree that your work is licensed under the MIT licence, the same
