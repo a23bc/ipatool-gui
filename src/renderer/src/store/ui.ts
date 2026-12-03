@@ -9,6 +9,7 @@ import { create } from 'zustand'
 import type { StoreApp } from '@shared/types'
 
 export type View = 'search' | 'purchases' | 'downloads' | 'activity' | 'console' | 'settings'
+export type SettingsCategory = 'general' | 'downloads' | 'engine' | 'account' | 'advanced' | 'about'
 
 export const VIEWS: View[] = ['search', 'purchases', 'downloads', 'activity', 'console', 'settings']
 
@@ -46,6 +47,8 @@ interface ConfirmState extends ConfirmRequest {
 export interface UiState {
   view: View
   setView: (view: View) => void
+  settingsCategory: SettingsCategory
+  openSettings: (category: SettingsCategory) => void
 
   paletteOpen: boolean
   setPaletteOpen: (open: boolean) => void
@@ -118,6 +121,11 @@ export const useUiStore = create<UiState>()((set, get) => ({
   view: 'search',
   setView: (view) => {
     set({ view, paletteOpen: false })
+    syncChromeDimmed(get)
+  },
+  settingsCategory: 'general',
+  openSettings: (settingsCategory) => {
+    set({ view: 'settings', settingsCategory, paletteOpen: false })
     syncChromeDimmed(get)
   },
 

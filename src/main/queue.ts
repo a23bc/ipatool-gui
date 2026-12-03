@@ -30,7 +30,7 @@ import { classifyError, shorten } from '../shared/ipatool/errors'
 import { isInsideRoot } from '../shared/validate'
 import { expandUserPath } from './paths'
 import { ApiError, ipatoolApi } from './api'
-import { accounts } from './accounts'
+import { AccountError, accounts } from './accounts'
 import { settingsStore } from './settings'
 import { taskRegistry } from './tasks'
 
@@ -38,12 +38,16 @@ const SNAPSHOT_INTERVAL_MS = 250
 const PROGRESS_INTERVAL_MS = 100
 const POLL_INTERVAL_MS = 500
 const PERSIST_DEBOUNCE_MS = 600
+const ACCOUNT_REMOVAL_TIMEOUT_MS = 15_000
 /** progressbar renders a bogus `(0/1 B)` blank state before the real size is known. */
 const MIN_PLAUSIBLE_TOTAL = 4096
 const PARTIAL_SUFFIXES = ['.ipa.tmp', '.pkg.tmp']
 const FINAL_SUFFIXES = ['.ipa', '.pkg']
 
 interface RunningDownload {
+  accountId: string
+  done: Promise<void>
+  finish: () => void
   cancel: () => void
   timer: NodeJS.Timeout | null
   pollTimer: NodeJS.Timeout | null
@@ -58,6 +62,8 @@ export class DownloadQueue extends EventEmitter {
   private readonly progressStamps = new Map<string, number>()
   private persistTimer: NodeJS.Timeout | null = null
   private started = false
+  /** Also retains removed IDs, so stale renderer requests cannot re-add them. */
+  private readonly unavailableAccounts = new Set<string>()
 
   /**
    * The queue file path is resolved lazily: `app.getPath()` is only safe once
@@ -167,6 +173,7 @@ export class DownloadQueue extends EventEmitter {
       handle.cancel()
       if (handle.timer) clearInterval(handle.timer)
       if (handle.pollTimer) clearInterval(handle.pollTimer)
+      handle.finish()
     }
     this.running.clear()
     for (const item of this.items) {
@@ -188,6 +195,12 @@ export class DownloadQueue extends EventEmitter {
   enqueue(requests: DownloadRequest[]): string[] {
     const settings = settingsStore.getInternal()
     const ids: string[] = []
+
+    for (const request of requests) {
+      if (this.unavailableAccounts.has(request.accountId?.trim() || accounts.activeId)) {
+        throw new AccountError('This account is being removed or has already been removed.', 'profile-busy')
+      }
+    }
 
     for (const request of requests) {
       const appId = Number(request.appId ?? 0)
@@ -280,6 +293,9 @@ export class DownloadQueue extends EventEmitter {
         break
       case 'resume':
       case 'retry':
+        if (this.unavailableAccounts.has(item.accountId || accounts.activeId)) {
+          throw new AccountError('This account is being removed.', 'profile-busy')
+        }
         if (item.state === 'running' || item.state === 'waiting') break
         item.error = null
         item.state = 'queued'
@@ -337,6 +353,62 @@ export class DownloadQueue extends EventEmitter {
     this.items = this.items.filter((item) => item.state !== 'done' && item.state !== 'canceled')
     this.persist()
     this.emitSnapshot(true)
+  }
+
+  /** Cancel this account's writers before removing its session and queue rows. */
+  async withAccountRemoval<T>(accountId: string, removeSession: () => Promise<T>): Promise<T> {
+    if (this.unavailableAccounts.has(accountId)) {
+      throw new AccountError('This account is already being removed.', 'profile-busy')
+    }
+    this.unavailableAccounts.add(accountId)
+    let removed = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const owned = this.items.filter((item) =>
+      (item.accountId || accounts.activeId) === accountId)
+    const ownedIds = new Set(owned.map((item) => item.id))
+    const handles = [...this.running.entries()].filter(([, handle]) => handle.accountId === accountId)
+    try {
+      // Cancel all pending rows before pumping, so the next row cannot start
+      // while we are stopping the previous one.
+      for (const item of owned) {
+        if (!['done', 'canceled', 'error'].includes(item.state)) {
+          item.state = 'canceled'
+          item.finishedAt = Date.now()
+        }
+        item.progress.speed = 0
+        item.progress.etaSec = null
+      }
+      for (const [id, handle] of handles) {
+        handle.stopRequested = true
+        handle.cancel()
+        this.clearTimers(handle)
+        this.progressStamps.delete(id)
+      }
+      this.persist()
+      this.emitSnapshot(true)
+      this.pump()
+      if (handles.length > 0) {
+        await Promise.race([
+          Promise.all(handles.map(([, handle]) => handle.done)),
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new AccountError(
+              'Downloads are still stopping. The account has been kept; try again after they stop.',
+              'profile-busy'
+            )), ACCOUNT_REMOVAL_TIMEOUT_MS)
+          })
+        ])
+      }
+      const result = await removeSession()
+      this.items = this.items.filter((item) => !ownedIds.has(item.id))
+      for (const id of ownedIds) this.progressStamps.delete(id)
+      this.persist()
+      this.emitSnapshot(true)
+      removed = true
+      return result
+    } finally {
+      if (timer) clearTimeout(timer)
+      if (!removed) this.unavailableAccounts.delete(accountId)
+    }
   }
 
   setConcurrency(value: number): void {
@@ -411,7 +483,8 @@ export class DownloadQueue extends EventEmitter {
   private pump(): void {
     if (!this.started) return
     while (this.running.size < this.concurrency) {
-      const next = this.items.find((item) => item.state === 'queued' && !this.running.has(item.id))
+      const next = this.items.find((item) => item.state === 'queued' && !this.running.has(item.id) &&
+        !this.unavailableAccounts.has(item.accountId || accounts.activeId))
       if (!next) break
       // `start()` reserves its slot synchronously (before its first await), so
       // `running.size` is already incremented when this loop re-tests the
@@ -426,6 +499,9 @@ export class DownloadQueue extends EventEmitter {
    * ---------------------------------------------------------------- */
 
   private async start(item: QueueItem): Promise<void> {
+    // Legacy rows have no owner until their first resume. Pin that owner on
+    // the row too, so switching accounts cannot change who later removes it.
+    if (!item.accountId) item.accountId = accounts.activeId
     item.state = 'waiting'
     item.startedAt = Date.now()
     item.error = null
@@ -436,7 +512,12 @@ export class DownloadQueue extends EventEmitter {
     // many downloads may run by reading `running.size`, so a reservation made
     // after `await mkdir(...)` let the loop start every queued item at once.
     const controller = new AbortController()
+    let finish!: () => void
+    const done = new Promise<void>((resolve) => { finish = resolve })
     const handle: RunningDownload = {
+      accountId: item.accountId,
+      done,
+      finish,
       cancel: () => controller.abort(),
       timer: null,
       pollTimer: null,
@@ -451,6 +532,7 @@ export class DownloadQueue extends EventEmitter {
     const release = (): void => {
       this.clearTimers(handle)
       if (this.running.get(item.id) === handle) this.running.delete(item.id)
+      handle.finish()
     }
     const stopped = (): boolean => handle.stopRequested || this.running.get(item.id) !== handle
     const settleStopped = (): boolean => {
@@ -574,10 +656,9 @@ export class DownloadQueue extends EventEmitter {
           purchase: item.purchase,
           // Run as the account that was active when the item was queued, not
           // whoever happens to be active now: the purchase and the download are
-          // that Apple ID's licence, and the row is labelled with it. An empty
-          // id means an item persisted before multi-account existed; those keep
-          // the old behaviour and fall back to the active account.
-          ...(item.accountId ? { accountId: item.accountId } : {})
+          // that Apple ID's licence, and the row is labelled with it. Legacy
+          // rows are bound to their first resumed account above.
+          accountId: handle.accountId
         },
         onProgress,
         onTask

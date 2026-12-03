@@ -176,7 +176,7 @@ async function postStartup(): Promise<void> {
   try {
     const status = await engineManager.detect(true)
     if (status.state === 'missing' && settings.autoInstallEngine) {
-      await engineManager.install(settings.engineVersion)
+      await engineManager.ensure()
     }
   } catch {
     /* surfaced through the engine status event */

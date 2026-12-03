@@ -11,6 +11,7 @@
 import type {
   AccountInfo,
   AccountsSnapshot,
+  CredentialStorageMode,
   AppInfoPayload,
   DownloadRequest,
   EngineRelease,
@@ -31,11 +32,9 @@ import type {
   UpdateCheckResult,
   VersionMetadata,
   VersionsResult,
-  PurchaseOutcome
+  PurchaseOutcome,
 } from './types'
 import type { AppSelector } from './ipatool/args'
-
-
 
 /** Channel names for `ipcRenderer.invoke` (request/response). */
 export const IPC = Object.freeze({
@@ -51,9 +50,9 @@ export const IPC = Object.freeze({
   EngineReleases: 'engine:releases',
   EngineUninstall: 'engine:uninstall',
   EngineCheckUpdate: 'engine:check-update',
+  EngineSelections: 'engine:selections',
+  EnginePrepare: 'engine:prepare',
   AppCheckUpdate: 'app:check-update',
-
-
 
   AuthLogin: 'auth:login',
   AuthAccount: 'auth:account',
@@ -64,6 +63,7 @@ export const IPC = Object.freeze({
   AccountsAdd: 'accounts:add',
   AccountsActivate: 'accounts:activate',
   AccountsUpdate: 'accounts:update',
+  AccountsStorage: 'accounts:storage',
   AccountsRemove: 'accounts:remove',
   AccountsVerify: 'accounts:verify',
   AccountsRefresh: 'accounts:refresh',
@@ -106,7 +106,7 @@ export const IPC = Object.freeze({
   WindowToggleMaximize: 'window:toggle-maximize',
   WindowClose: 'window:close',
   /** Dim/undim the OS caption buttons while a modal scrim is showing. */
-  WindowSetChromeDimmed: 'window:set-chrome-dimmed'
+  WindowSetChromeDimmed: 'window:set-chrome-dimmed',
   // Frozen at runtime too, not just `as const` at compile time: every process
   // shares this live object, so a compromised renderer must not be able to
   // re-point an innocuous channel name at a sensitive handler.
@@ -164,6 +164,7 @@ export interface EventPayloadMap {
   'engine:status': EngineStatus
   'engine:update': EngineUpdateCheck
   'engine:progress': EngineStatus
+  'engine:selection-status': { selection: string; status: EngineStatus }
   'accounts:changed': AccountsSnapshot
   'settings:changed': Settings
   'task:created': TaskRecord
@@ -174,7 +175,10 @@ export interface EventPayloadMap {
   'queue:item-finished': QueueItem
   'system:theme': 'light' | 'dark'
   'window:maximized': boolean
-  'update:state': { state: 'idle' | 'checking' | 'available' | 'error'; info: UpdateCheckResult | null }
+  'update:state': {
+    state: 'idle' | 'checking' | 'available' | 'error'
+    info: UpdateCheckResult | null
+  }
 }
 
 export type EventChannel = keyof EventPayloadMap
@@ -192,7 +196,10 @@ export interface RendererApi {
    * Listeners are invoked outside React's render cycle; high-frequency channels
    * (`queue:progress`) are already throttled in the main process.
    */
-  on<K extends EventChannel>(channel: K, listener: (payload: EventPayloadMap[K]) => void): () => void
+  on<K extends EventChannel>(
+    channel: K,
+    listener: (payload: EventPayloadMap[K]) => void,
+  ): () => void
 
   /* --- settings --------------------------------------------------- */
   getSettings(): Promise<Settings>
@@ -203,6 +210,8 @@ export interface RendererApi {
   getEngineStatus(): Promise<EngineStatus>
   detectEngine(force?: boolean): Promise<EngineStatus>
   installEngine(version?: string, force?: boolean): Promise<EngineStatus>
+  getEngineSelections(): Promise<Record<string, EngineStatus>>
+  prepareEngine(selection: string, refresh?: boolean): Promise<EngineStatus>
   listEngineReleases(): Promise<Operation<EngineRelease[]>>
   uninstallEngine(): Promise<EngineStatus>
   /** Compares the running ipatool with published releases. */
@@ -221,14 +230,24 @@ export interface RendererApi {
   /** Selects an account and verifies that its session is really usable. */
   activateAccount(id: string): Promise<{ snapshot: AccountsSnapshot; check: SessionCheck }>
   updateAccount(id: string, patch: { remark?: string }): Promise<AccountsSnapshot>
-  removeAccount(id: string): Promise<{ snapshot: AccountsSnapshot; removedDir: boolean }>
+  setAccountCredentialStorage(
+    id: string,
+    mode: CredentialStorageMode,
+    channel?: import('./engine').PatchedChannel,
+  ): Promise<AccountsSnapshot>
+  removeAccount(id: string): Promise<Operation<{ snapshot: AccountsSnapshot; removedDir: boolean }>>
   /** Re-runs the identity probe for one account (and adopts a CLI-created session). */
   verifyAccount(id: string): Promise<{ snapshot: AccountsSnapshot; check: SessionCheck }>
   /** Probes every account; used when the accounts panel opens. */
   refreshAccounts(): Promise<AccountsSnapshot>
 
   /* --- auth ------------------------------------------------------- */
-  login(email: string, password: string, authCode?: string, accountId?: string): Promise<LoginResult>
+  login(
+    email: string,
+    password: string,
+    authCode?: string,
+    accountId?: string,
+  ): Promise<LoginResult>
   /** Identity of the active account, or null when it has no usable session. */
   getAccount(): Promise<AccountInfo | null>
   refreshAccount(accountId?: string): Promise<AccountInfo | null>
@@ -240,7 +259,7 @@ export interface RendererApi {
   getVersionMetadata(
     selector: AppSelector,
     externalVersionID: string,
-    platform?: Platform
+    platform?: Platform,
   ): Promise<Operation<VersionMetadata>>
   listPurchases(request?: PurchasesRequest): Promise<Operation<PurchasesResult>>
   purchase(selector: AppSelector, platform?: Platform): Promise<Operation<PurchaseOutcome>>

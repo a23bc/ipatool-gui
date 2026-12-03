@@ -83,7 +83,12 @@ export interface EngineStatus {
   /** Error code used by the renderer to pick a translated hint. */
   code: EngineErrorCode | null
   download: EngineDownloadProgress | null
+  /** Full source identity for a managed experimental build. */
+  upstreamCommit?: string
+  builtAt?: string
 }
+
+export type EngineModule = 'search' | 'purchases' | 'versions' | 'download'
 
 /**
  * Runtime mirror of the engine error codes, so the renderer can validate a
@@ -245,6 +250,15 @@ export interface DownloadRequest {
  * to point at the right account before each use - see `shared/accounts.ts`.
  */
 export type CredentialStore = 'file' | 'os' | 'unknown'
+export type CredentialStorageMode = 'system' | 'encrypted-file'
+
+/** Identity for the inactive storage mode; its session files stay in place. */
+export interface StoredSessionIdentity {
+  name: string
+  email: string
+  dsid: string
+  credentialStore: CredentialStore
+}
 
 /**
  * One App Store account.
@@ -274,6 +288,11 @@ export interface AccountProfile {
    * renderer and never leaves the main process in plaintext.
    */
   passphrase: string
+  /** Optional for older settings; absent means the original upstream backend. */
+  credentialStorage?: CredentialStorageMode
+  /** Already sealed with safeStorage, including in memory. Never sent to the renderer. */
+  encryptedSessionKey?: string
+  alternateSession?: StoredSessionIdentity
   createdAt: number
   lastUsedAt: number
 }
@@ -288,6 +307,7 @@ export interface AccountView {
   signedIn: boolean
   active: boolean
   credentialStore: CredentialStore
+  credentialStorage?: CredentialStorageMode
   /** Absolute session directory ipatool is pointed at for this account. */
   stateDir: string
   createdAt: number
@@ -330,6 +350,10 @@ export interface Settings {
   autoCheckEngineUpdates: boolean
   /** Pin a specific ipatool version ("" = latest). */
   engineVersion: string
+  /** '' keeps existing custom/environment/system resolution. Otherwise a managed version or nightly. */
+  defaultEngine: string
+  /** '' inherits the default. Purchases of licences follow the download engine. */
+  moduleEngines: Record<EngineModule, string>
   /** Prefix prepended to github.com URLs (for mirrors / proxies). */
   githubMirror: string
   downloadDir: string
@@ -392,6 +416,8 @@ export interface LoginResult {
   account: AccountInfo | null
   message: string
   taskId: string
+  /** Successful GUI sign-ins may reuse an existing session with a different profile id. */
+  snapshot?: AccountsSnapshot
 }
 
 /* ------------------------------------------------------------------ *

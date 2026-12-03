@@ -1,7 +1,7 @@
 {
   "name": "ipatool-gui",
   "productName": "IPATool GUI",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },

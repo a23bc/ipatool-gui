@@ -11,7 +11,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Handler = (event: unknown, ...args: unknown[]) => unknown
 
-vi.mock('node:fs/promises', async (original) => ({ ...await original<typeof import('node:fs/promises')>() }))
+vi.mock('node:fs/promises', async (original) => ({
+  ...(await original<typeof import('node:fs/promises')>()),
+}))
 
 const state = vi.hoisted(() => ({
   handlers: new Map<string, Handler>(),
@@ -20,7 +22,7 @@ const state = vi.hoisted(() => ({
   downloadDir: '/tmp/ipatool-ipc-downloads',
   rawCalls: [] as string[][],
   queueControl: [] as Array<[string, string]>,
-  installCalls: [] as Array<[string, boolean]>
+  installCalls: [] as Array<[string, boolean]>,
 }))
 
 vi.mock('electron', () => ({
@@ -28,11 +30,11 @@ vi.mock('electron', () => ({
   clipboard: { writeText: () => {} },
   dialog: {
     showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
-    showSaveDialog: async () => ({ canceled: true })
+    showSaveDialog: async () => ({ canceled: true }),
   },
   ipcMain: {
     handle: (channel: string, handler: Handler) => state.handlers.set(channel, handler),
-    on: (channel: string, handler: Handler) => state.handlers.set(channel, handler)
+    on: (channel: string, handler: Handler) => state.handlers.set(channel, handler),
   },
   shell: {
     openPath: async (target: string) => {
@@ -42,16 +44,16 @@ vi.mock('electron', () => ({
     showItemInFolder: (target: string) => state.opened.push(target),
     openExternal: async (url: string) => {
       state.opened.push(url)
-    }
+    },
   },
   nativeTheme: { themeSource: 'system', shouldUseDarkColors: false, on: () => {} },
   app: {
     getPath: (name: string) => (name === 'userData' ? state.userData : '/tmp/ipatool-ipc-other'),
     getLocale: () => 'en-US',
     getAppPath: () => '/tmp/ipatool-ipc-app',
-    isPackaged: false
+    isPackaged: false,
   },
-  Notification: { isSupported: () => false }
+  Notification: { isSupported: () => false },
 }))
 
 vi.mock('@main/settings', () => ({
@@ -69,12 +71,12 @@ vi.mock('@main/settings', () => ({
       ipatoolPath: '',
       engineVersion: '',
       githubMirror: '',
-      autoInstallEngine: true
+      autoInstallEngine: true,
     }),
     update: (patch: unknown) => patch,
     reset: () => ({}),
-    on: () => {}
-  }
+    on: () => {},
+  },
 }))
 
 vi.mock('@main/accounts', () => ({
@@ -85,18 +87,25 @@ vi.mock('@main/accounts', () => ({
       credentialSlot: 'file',
       slotBridge: 'not-needed',
       slotDetail: '',
-      legacy: null
+      legacy: null,
     }),
     add: () => {},
     get: () => null,
     activeId: 'a1bcdefg',
     setRemark: () => {},
+    activate: () => null,
     remove: async () => ({ removedDir: false, path: null }),
     clearSnapshot: async () => {},
-    markIdentity: () => {}
+    markIdentity: () => {},
+    setCredentialStorage: async () => {},
+    withSessionOperation: async <T>(_id: string, operation: () => Promise<T>) => operation(),
+    withLoginSession: async <T>(id: string, _email: string, operation: (target: string) => Promise<T>) => operation(id),
   },
   AccountError: class AccountError extends Error {
-    constructor(message: string, readonly code: string) {
+    constructor(
+      message: string,
+      readonly code: string,
+    ) {
       super(message)
     }
   },
@@ -104,7 +113,7 @@ vi.mock('@main/accounts', () => ({
     const id = typeof value === 'string' ? value.trim() : ''
     if (!/^a[0-9a-z]{6,40}$/.test(id)) throw new Error('bad account id')
     return id
-  }
+  },
 }))
 
 vi.mock('@main/api', () => {
@@ -113,7 +122,7 @@ vi.mock('@main/api', () => {
       message: string,
       readonly code: string,
       readonly taskId = '',
-      readonly exitCode: number | null = null
+      readonly exitCode: number | null = null,
     ) {
       super(message)
     }
@@ -132,8 +141,8 @@ vi.mock('@main/api', () => {
       purchase: async () => ({ alreadyOwned: false }),
       login: async () => ({ status: 'ok', account: null, message: '', taskId: 't' }),
       accountInfoOrNull: async () => null,
-      revoke: async () => ({ revoked: true })
-    }
+      revoke: async () => ({ revoked: true }),
+    },
   }
 })
 
@@ -147,15 +156,19 @@ vi.mock('@main/queue', () => ({
       state.queueControl.push([id, action])
     },
     clearFinished: () => {},
+    withAccountRemoval: async <T>(_id: string, removeSession: () => Promise<T>) => removeSession(),
     on: () => {},
     setConcurrency: () => {},
-    deletePartial: async () => ({ deleted: false, path: null })
-  }
+    deletePartial: async () => ({ deleted: false, path: null }),
+  },
 }))
 
 vi.mock('@main/engine', () => {
   class EngineError extends Error {
-    constructor(message: string, readonly code: string) {
+    constructor(
+      message: string,
+      readonly code: string,
+    ) {
       super(message)
     }
   }
@@ -169,18 +182,26 @@ vi.mock('@main/engine', () => {
         source: null,
         message: null,
         code: null,
-        download: null
+        download: null,
       },
       detect: async () => ({ state: 'idle' }),
+      ensure: async () => '/test/ipatool',
+      detectForTask: async () => ({ state: 'ready', path: '/test/ipatool' }),
       install: (version: string, force: boolean) => {
         state.installCalls.push([version, force])
         return { state: 'idle' }
       },
       uninstall: async () => ({ state: 'idle' }),
       releases: async () => [],
+      selectionStatuses: async () => ({}),
+      prepareSelection: async (selection: string) => ({
+        state: 'ready',
+        version: selection,
+        path: '/test/patch/ipatool',
+      }),
       checkUpdate: async () => ({ current: '', latest: null, hasUpdate: false, error: null }),
-      on: () => {}
-    }
+      on: () => {},
+    },
   }
 })
 
@@ -188,23 +209,46 @@ vi.mock('@main/session', () => ({
   afterLogin: async () => {},
   refreshAll: async () => {},
   switchTo: async () => ({ snapshot: {}, check: {} }),
-  verifySession: async () => ({ status: 'ok', account: null, expected: '', message: '' })
+  verifySession: async () => ({ status: 'ok', account: null, expected: '', message: '' }),
+}))
+
+vi.mock('@main/credential-protocol', () => ({
+  requireEncryptedSessionEngine: vi.fn(async () => {}),
 }))
 
 vi.mock('@main/tasks', () => ({
-  taskRegistry: { list: () => [], get: () => null, clear: () => {}, cancel: () => {}, on: () => {}, setLineCap: () => {} }
+  taskRegistry: {
+    list: () => [],
+    get: () => null,
+    clear: () => {},
+    cancel: () => {},
+    on: () => {},
+    setLineCap: () => {},
+  },
 }))
 vi.mock('@main/update', () => ({
   APP_PRODUCT: 'IPATool GUI',
   APP_VERSION: '0.1.1',
-  checkAppUpdate: async () => ({})
+  checkAppUpdate: async () => ({}),
 }))
 vi.mock('@main/window', () => ({ syncTitleBarOverlay: () => {} }))
 vi.mock('@main/paths', () => ({ expandUserPath: (value: string) => value }))
 
-import { applySettings, broadcast, publishAccounts, registerEventForwarding, registerIpc } from '@main/ipc'
+import {
+  applySettings,
+  broadcast,
+  publishAccounts,
+  registerEventForwarding,
+  registerIpc,
+} from '@main/ipc'
 import { IPC } from '@shared/ipc'
-import type { AccountProfile, AccountsSnapshot, QueueItem, Settings, TaskRecord } from '@shared/types'
+import type {
+  AccountProfile,
+  AccountsSnapshot,
+  QueueItem,
+  Settings,
+  TaskRecord,
+} from '@shared/types'
 import { BrowserWindow, clipboard, dialog, nativeTheme, Notification } from 'electron'
 import { accounts, AccountError } from '@main/accounts'
 import { ipatoolApi, ApiError } from '@main/api'
@@ -214,6 +258,7 @@ import { downloadQueue } from '@main/queue'
 import { taskRegistry } from '@main/tasks'
 import * as session from '@main/session'
 import { artworkCache } from '@main/artwork'
+import { requireEncryptedSessionEngine } from '@main/credential-protocol'
 import * as fs from 'node:fs/promises'
 
 function call(channel: string, ...args: unknown[]): unknown {
@@ -233,19 +278,40 @@ beforeEach(() => {
 })
 
 const profile: AccountProfile = {
-  id: 'a1bcdefg', name: 'Account 1', remark: '', email: 'me@example.com', dsid: '1',
-  credentialStore: 'file', passphrase: 'secret', createdAt: 1, lastUsedAt: 1
+  id: 'a1bcdefg',
+  name: 'Account 1',
+  remark: '',
+  email: 'me@example.com',
+  dsid: '1',
+  credentialStore: 'file',
+  passphrase: 'secret',
+  createdAt: 1,
+  lastUsedAt: 1,
 }
 const signedIn: AccountsSnapshot = {
-  accounts: [{ ...profile, signedIn: true, active: true, stateDir: '/sessions/account', conflict: null }],
-  activeId: profile.id, credentialSlot: 'file', slotBridge: 'not-needed', slotDetail: '', legacy: null
+  accounts: [
+    { ...profile, signedIn: true, active: true, stateDir: '/sessions/account', conflict: null },
+  ],
+  activeId: profile.id,
+  credentialSlot: 'file',
+  slotBridge: 'not-needed',
+  slotDetail: '',
+  legacy: null,
 }
 
 function liveWindow() {
   const win = {
-    isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => false), isMaximized: vi.fn(() => false),
-    minimize: vi.fn(), maximize: vi.fn(), unmaximize: vi.fn(), close: vi.fn(), show: vi.fn(),
-    flashFrame: vi.fn(), once: vi.fn(), webContents: { send: vi.fn() }
+    isDestroyed: vi.fn(() => false),
+    isFocused: vi.fn(() => false),
+    isMaximized: vi.fn(() => false),
+    minimize: vi.fn(),
+    maximize: vi.fn(),
+    unmaximize: vi.fn(),
+    close: vi.fn(),
+    show: vi.fn(),
+    flashFrame: vi.fn(),
+    once: vi.fn(),
+    webContents: { send: vi.fn() },
   }
   vi.spyOn(BrowserWindow, 'getAllWindows').mockReturnValue([win as unknown as BrowserWindow])
   return win
@@ -253,7 +319,11 @@ function liveWindow() {
 
 describe('IPC forwarding and structured failures', () => {
   it('returns metadata, preferences and engine capabilities', async () => {
-    expect(call(IPC.AppInfo)).toMatchObject({ appVersion: '0.1.1', locale: 'en-US', paths: { userData: state.userData } })
+    expect(call(IPC.AppInfo)).toMatchObject({
+      appVersion: '0.1.1',
+      locale: 'en-US',
+      paths: { userData: state.userData },
+    })
     expect(call(IPC.SettingsGet)).toEqual({ downloadDir: state.downloadDir })
     expect(call(IPC.SettingsUpdate, { theme: 'dark' })).toEqual({ theme: 'dark' })
     expect(call(IPC.SettingsUpdate, null)).toEqual({})
@@ -267,12 +337,18 @@ describe('IPC forwarding and structured failures', () => {
     expect(await call(IPC.AccountsGet)).toMatchObject({ activeId: '' })
     await call(IPC.EngineInstall)
     await call(IPC.EngineInstall, null)
-    expect(state.installCalls).toEqual([['', false], ['', false]])
+    // Omitted version honours the selected default; explicit empty means resolve a release.
+    expect(state.installCalls).toEqual([
+      [undefined, false],
+      ['', false],
+    ])
   })
 
   it('forwards store selectors and supplies defaults for missing requests', async () => {
     const search = vi.spyOn(ipatoolApi, 'search')
-    expect(await call(IPC.StoreSearch, { term: 'app', limit: 5, platform: 'iphone' })).toMatchObject({ ok: true })
+    expect(
+      await call(IPC.StoreSearch, { term: 'app', limit: 5, platform: 'iphone' }),
+    ).toMatchObject({ ok: true })
     expect(search).toHaveBeenLastCalledWith('app', 5, 'iphone')
     await call(IPC.StoreSearch)
     expect(search).toHaveBeenLastCalledWith('', undefined, undefined)
@@ -295,15 +371,151 @@ describe('IPC forwarding and structured failures', () => {
   })
 
   it.each([
-    [new ApiError('network failed', 'network', 'task-1', 1), { code: 'network', taskId: 'task-1', exitCode: 1 }],
-    [new ApiError('missing', 'not-signed-in', '', null), { code: 'not-signed-in', taskId: '', exitCode: null }],
-    [new AccountError('wrong session', 'session-mismatch'), { code: 'session-mismatch', exitCode: null }],
+    [
+      new ApiError('network failed', 'network', 'task-1', 1),
+      { code: 'network', taskId: 'task-1', exitCode: 1 },
+    ],
+    [
+      new ApiError('missing', 'not-signed-in', '', null),
+      { code: 'not-signed-in', taskId: '', exitCode: null },
+    ],
+    [
+      new AccountError('wrong session', 'session-mismatch'),
+      { code: 'session-mismatch', exitCode: null },
+    ],
     [new EngineError('no engine', 'not-found'), { code: 'not-found', exitCode: null }],
     [new Error('unexpected'), { code: 'internal', error: 'unexpected' }],
-    ['bridge unavailable', { code: 'internal', error: 'bridge unavailable' }]
+    ['bridge unavailable', { code: 'internal', error: 'bridge unavailable' }],
   ])('preserves actionable failure details for %s', async (error, expected) => {
     vi.spyOn(ipatoolApi, 'search').mockRejectedValueOnce(error)
     expect(await call(IPC.StoreSearch, { term: 'app' })).toMatchObject({ ok: false, ...expected })
+  })
+})
+
+describe('encrypted credential storage IPC', () => {
+  it('validates the account and storage mode before changing anything', async () => {
+    const change = vi.spyOn(accounts, 'setCredentialStorage')
+    await expect(call(IPC.AccountsStorage, '../../bad', 'encrypted-file')).rejects.toThrow(
+      'bad account id',
+    )
+    await expect(call(IPC.AccountsStorage, profile.id, 'plaintext')).rejects.toThrow(
+      'Invalid credential',
+    )
+    await expect(call(IPC.AccountsStorage, profile.id, 'encrypted-file')).rejects.toThrow(
+      'no longer exists',
+    )
+    expect(change).not.toHaveBeenCalled()
+  })
+
+  it.each(['queued', 'running', 'waiting', 'paused'])(
+    'blocks changing storage with %s downloads',
+    async (state) => {
+      vi.spyOn(accounts, 'get').mockReturnValue(profile)
+      vi.spyOn(downloadQueue, 'snapshot').mockReturnValue({
+        items: [{ accountId: profile.id, state } as QueueItem],
+        concurrency: 2,
+        active: 0,
+      })
+      const change = vi.spyOn(accounts, 'setCredentialStorage')
+      await expect(call(IPC.AccountsStorage, profile.id, 'encrypted-file')).rejects.toThrow(
+        'queued downloads',
+      )
+      expect(change).not.toHaveBeenCalled()
+    },
+  )
+
+  it('rejects incompatible engines before saving the new mode', async () => {
+    vi.spyOn(accounts, 'get').mockReturnValue(profile)
+    vi.mocked(requireEncryptedSessionEngine).mockRejectedValueOnce(
+      new Error('compatible Nightly required'),
+    )
+    const change = vi.spyOn(accounts, 'setCredentialStorage')
+    await expect(call(IPC.AccountsStorage, profile.id, 'encrypted-file')).rejects.toThrow(
+      'compatible Nightly',
+    )
+    expect(change).not.toHaveBeenCalled()
+  })
+
+  it('rejects ordinary Nightly as an encryption setup channel', async () => {
+    await expect(
+      call(IPC.AccountsStorage, profile.id, 'encrypted-file', 'nightly'),
+    ).rejects.toThrow('not ordinary Nightly')
+  })
+
+  it('keeps the account untouched when downloading the Patch fails', async () => {
+    vi.spyOn(accounts, 'get').mockReturnValue(profile)
+    vi.spyOn(engineManager, 'prepareSelection').mockResolvedValueOnce({
+      state: 'error',
+      message: 'download offline',
+    } as never)
+    const change = vi.spyOn(accounts, 'setCredentialStorage')
+    await expect(
+      call(IPC.AccountsStorage, profile.id, 'encrypted-file', 'stable-patch'),
+    ).rejects.toThrow('download offline')
+    expect(change).not.toHaveBeenCalled()
+  })
+
+  it.each(['stable-patch', 'nightly-patch'])(
+    'prepares and verifies %s before atomically changing storage and routing',
+    async (channel) => {
+      vi.spyOn(accounts, 'get').mockReturnValue(profile)
+      const prepared = vi.spyOn(engineManager, 'prepareSelection')
+      const change = vi.spyOn(accounts, 'setCredentialStorage')
+      await call(IPC.AccountsStorage, profile.id, 'encrypted-file', channel)
+      expect(prepared).toHaveBeenCalledWith(channel)
+      expect(requireEncryptedSessionEngine).toHaveBeenCalledWith('/test/patch/ipatool')
+      expect(change).toHaveBeenCalledWith(profile.id, 'encrypted-file', {
+        defaultEngine: channel,
+        engineVersion: channel,
+        moduleEngines: { search: '', purchases: '', versions: '', download: '' },
+      })
+    },
+  )
+
+  it('rechecks downloads that start while a Patch is being prepared', async () => {
+    vi.spyOn(accounts, 'get').mockReturnValue(profile)
+    const queue = vi.spyOn(downloadQueue, 'snapshot')
+    queue.mockReturnValueOnce({ items: [], concurrency: 2, active: 0 })
+    queue.mockReturnValue({
+      items: [{ accountId: profile.id, state: 'queued' } as QueueItem],
+      concurrency: 2,
+      active: 0,
+    })
+    const change = vi.spyOn(accounts, 'setCredentialStorage')
+    await expect(
+      call(IPC.AccountsStorage, profile.id, 'encrypted-file', 'stable-patch'),
+    ).rejects.toThrow('queued downloads')
+    expect(change).not.toHaveBeenCalled()
+  })
+
+  it('checks module overrides as well as the default when keeping current engines', async () => {
+    vi.spyOn(accounts, 'get').mockReturnValue(profile)
+    const ensure = vi.spyOn(engineManager, 'detectForTask')
+    ensure
+      .mockResolvedValueOnce({ state: 'ready', path: '/default/ipatool' } as never)
+      .mockResolvedValueOnce({ state: 'ready', path: '/search/ipatool' } as never)
+    vi.mocked(requireEncryptedSessionEngine)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('incompatible search module'))
+    const change = vi.spyOn(accounts, 'setCredentialStorage')
+    await expect(call(IPC.AccountsStorage, profile.id, 'encrypted-file')).rejects.toThrow(
+      'incompatible search module',
+    )
+    expect(change).not.toHaveBeenCalled()
+  })
+
+  it('checks the engine on enable and permits returning to original storage', async () => {
+    vi.spyOn(accounts, 'get').mockReturnValue(profile)
+    const change = vi.spyOn(accounts, 'setCredentialStorage')
+    const probe = vi.mocked(requireEncryptedSessionEngine)
+    probe.mockClear()
+    await call(IPC.AccountsStorage, profile.id, 'encrypted-file')
+    expect(probe).toHaveBeenCalledWith('/test/ipatool')
+    expect(change).toHaveBeenCalledWith(profile.id, 'encrypted-file')
+    probe.mockClear()
+    await call(IPC.AccountsStorage, profile.id, 'system')
+    expect(probe).not.toHaveBeenCalled()
+    expect(change).toHaveBeenLastCalledWith(profile.id, 'system')
   })
 })
 
@@ -324,7 +536,10 @@ describe('IPC account lifecycle', () => {
     const remark = vi.spyOn(accounts, 'setRemark')
     await call(IPC.AccountsUpdate, profile.id, { remark: 'Home' })
     await call(IPC.AccountsUpdate, profile.id, {})
-    expect(remark.mock.calls).toEqual([[profile.id, 'Home'], [profile.id, '']])
+    expect(remark.mock.calls).toEqual([
+      [profile.id, 'Home'],
+      [profile.id, ''],
+    ])
     await expect(call(IPC.AccountsUpdate, '../../bad', {})).rejects.toThrow()
     expect(await call(IPC.AccountsVerify, profile.id)).toMatchObject({ check: { status: 'ok' } })
     expect(await call(IPC.AccountsRefresh)).toMatchObject({ accounts: [] })
@@ -332,28 +547,68 @@ describe('IPC account lifecycle', () => {
 
   it('updates the cached identity when activating or signing out an account', async () => {
     const activate = vi.spyOn(session, 'switchTo')
-    activate.mockResolvedValueOnce({ snapshot: signedIn, check: { status: 'ok', account: null, expected: profile.id, message: '' } })
+    activate.mockResolvedValueOnce({
+      snapshot: signedIn,
+      check: { status: 'ok', account: null, expected: profile.id, message: '' },
+    })
     expect(await call(IPC.AccountsActivate, profile.id)).toMatchObject({ snapshot: signedIn })
     expect(call(IPC.AuthAccount)).toEqual({ name: profile.name, email: profile.email })
-    activate.mockResolvedValueOnce({ snapshot: { ...signedIn, accounts: [] }, check: { status: 'signed-out', account: null, expected: profile.id, message: '' } })
+    activate.mockResolvedValueOnce({
+      snapshot: { ...signedIn, accounts: [] },
+      check: { status: 'signed-out', account: null, expected: profile.id, message: '' },
+    })
     await call(IPC.AccountsActivate, profile.id)
     expect(call(IPC.AuthAccount)).toBeNull()
   })
 
-  it.each(['queued', 'running', 'waiting', 'paused'])('refuses to remove an account with %s downloads', async (state) => {
-    vi.spyOn(downloadQueue, 'snapshot').mockReturnValue({ items: [{ accountId: profile.id, state } as QueueItem], concurrency: 2, active: 0 })
-    const remove = vi.spyOn(accounts, 'remove')
-    await expect(call(IPC.AccountsRemove, profile.id)).rejects.toThrow(/downloads in the queue/)
-    expect(remove).not.toHaveBeenCalled()
-  })
+  it.each(['queued', 'running', 'waiting', 'paused', 'done', 'canceled', 'error'])(
+    'drains account downloads before removal with %s records',
+    async (state) => {
+      vi.spyOn(downloadQueue, 'snapshot').mockReturnValue({
+        items: [{ accountId: profile.id, state } as QueueItem],
+        concurrency: 2,
+        active: 0,
+      })
+      let drained = false
+      const drain = vi
+        .spyOn(downloadQueue, 'withAccountRemoval')
+        .mockImplementation(async (_id, removeSession) => {
+          drained = true
+          return removeSession()
+        })
+      const remove = vi.spyOn(accounts, 'remove').mockImplementation(async () => {
+        expect(drained).toBe(true)
+        return { removedDir: true, path: '/test/session' }
+      })
+      expect(await call(IPC.AccountsRemove, profile.id)).toMatchObject({
+        ok: true,
+        data: { removedDir: true, snapshot: { accounts: [] } },
+      })
+      expect(drain).toHaveBeenCalledWith(profile.id, expect.any(Function))
+      expect(remove).toHaveBeenCalledWith(profile.id)
+    },
+  )
 
-  it.each(['done', 'canceled', 'error'])('allows removal when only %s downloads remain', async (state) => {
-    vi.spyOn(downloadQueue, 'snapshot').mockReturnValue({ items: [{ accountId: profile.id, state } as QueueItem], concurrency: 2, active: 0 })
-    expect(await call(IPC.AccountsRemove, profile.id)).toMatchObject({ removedDir: false, snapshot: { accounts: [] } })
+  it('returns a structured failure and keeps the account if downloads cannot stop', async () => {
+    vi.spyOn(downloadQueue, 'withAccountRemoval').mockRejectedValue(
+      new AccountError('still stopping', 'profile-busy'),
+    )
+    const remove = vi.spyOn(accounts, 'remove')
+    expect(await call(IPC.AccountsRemove, profile.id)).toMatchObject({
+      ok: false,
+      code: 'profile-busy',
+    })
+    expect(remove).not.toHaveBeenCalled()
+    expect(await call(IPC.AccountsRemove, '../../bad')).toMatchObject({ ok: false })
   })
 
   it('pins login to the requested account and captures successful sessions', async () => {
-    const login = vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({ status: 'ok', account: { name: 'Me', email: profile.email }, message: '', taskId: 't' })
+    const login = vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
+      status: 'ok',
+      account: { name: 'Me', email: profile.email },
+      message: '',
+      taskId: 't',
+    })
     const captured = vi.spyOn(session, 'afterLogin')
     await call(IPC.AuthLogin, profile.email, 'password', '123456', profile.id)
     expect(login).toHaveBeenCalledWith(profile.email, 'password', '123456', profile.id)
@@ -364,12 +619,85 @@ describe('IPC account lifecycle', () => {
 
   it('keeps successful auth results when the optional session probe fails', async () => {
     vi.spyOn(session, 'afterLogin').mockRejectedValue(new Error('probe failed'))
-    vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({ status: 'ok', account: { name: 'Me', email: profile.email }, message: '', taskId: 't' })
+    vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
+      status: 'ok',
+      account: { name: 'Me', email: profile.email },
+      message: '',
+      taskId: 't',
+    })
     expect(await call(IPC.AuthLogin, profile.email, 'password')).toMatchObject({ status: 'ok' })
-    vi.spyOn(ipatoolApi, 'accountInfoOrNull').mockResolvedValueOnce({ name: 'Me', email: profile.email })
-    expect(await call(IPC.AuthRefresh, profile.id)).toEqual({ name: 'Me', email: profile.email })
-    vi.spyOn(ipatoolApi, 'accountInfoOrNull').mockRejectedValueOnce(new Error('offline'))
-    expect(await call(IPC.AuthRefresh)).toBeNull()
+  })
+
+  it('publishes the reused login session as active and returns the same snapshot to the caller', async () => {
+    const existing = 'aexisting123'
+    const snapshot = { ...signedIn, activeId: existing, accounts: [{ ...signedIn.accounts[0]!, id: existing }] }
+    const resolver = vi.spyOn(accounts, 'withLoginSession').mockImplementation(
+      async (_id, _email, operation) => operation(existing),
+    )
+    const activate = vi.spyOn(accounts, 'activate')
+    const captured = vi.spyOn(session, 'afterLogin')
+    const login = vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
+      status: 'ok', account: { name: 'Me', email: profile.email }, message: '', taskId: 't',
+    })
+    vi.spyOn(accounts, 'snapshot').mockResolvedValue(snapshot)
+    const result = await call(IPC.AuthLogin, profile.email, 'password', undefined, profile.id)
+    expect(resolver).toHaveBeenCalledWith(profile.id, profile.email, expect.any(Function))
+    expect(login).toHaveBeenCalledWith(profile.email, 'password', undefined, existing)
+    expect(activate).toHaveBeenCalledExactlyOnceWith(existing)
+    expect(captured).toHaveBeenCalledWith(existing, { name: 'Me', email: profile.email })
+    expect(result).toMatchObject({ status: 'ok', snapshot })
+  })
+
+  it.each(['needs-2fa', 'bad-credentials'] as const)(
+    'does not select the reused session while login reports %s', async (status) => {
+      vi.spyOn(accounts, 'withLoginSession').mockImplementation(
+        async (_id, _email, operation) => operation('aexisting123'),
+      )
+      const activate = vi.spyOn(accounts, 'activate')
+      const captured = vi.spyOn(session, 'afterLogin')
+      vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
+        status, account: null, message: '', taskId: 't',
+      })
+      expect(await call(IPC.AuthLogin, profile.email, 'password')).toMatchObject({ status })
+      expect(activate).not.toHaveBeenCalled()
+      expect(captured).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps a user-selected active account when a background login succeeds elsewhere', async () => {
+    const requested = 'adraft123'
+    vi.spyOn(accounts, 'withLoginSession').mockImplementation(
+      async (_id, _email, operation) => operation('aexisting123'),
+    )
+    const activate = vi.spyOn(accounts, 'activate')
+    vi.spyOn(accounts, 'snapshot').mockResolvedValue(signedIn)
+    vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
+      status: 'ok', account: { name: 'Elsewhere', email: 'elsewhere@example.invalid' }, message: '', taskId: 't',
+    })
+    expect(await call(IPC.AuthLogin, 'elsewhere@example.invalid', 'password', undefined, requested)).toMatchObject({
+      status: 'ok', snapshot: signedIn,
+    })
+    expect(activate).not.toHaveBeenCalled()
+  })
+
+  it('refreshes through the identity check and never adopts a foreign session as a login', async () => {
+    const info = { name: 'Me', email: profile.email }
+    const verify = vi
+      .spyOn(session, 'verifySession')
+      .mockResolvedValueOnce({ status: 'ok', account: info, expected: profile.email, message: '' })
+    const login = vi.spyOn(session, 'afterLogin')
+    expect(await call(IPC.AuthRefresh, profile.id)).toEqual(info)
+    expect(verify).toHaveBeenCalledWith(profile.id)
+    for (const status of ['foreign', 'signed-out', 'unavailable'] as const) {
+      verify.mockResolvedValueOnce({
+        status,
+        account: status === 'foreign' ? { name: 'Other', email: 'other@example.com' } : null,
+        expected: profile.email,
+        message: status,
+      })
+      expect(await call(IPC.AuthRefresh)).toBeNull()
+    }
+    expect(login).not.toHaveBeenCalled()
   })
 
   it('deletes the saved credential snapshot only after a successful revoke', async () => {
@@ -380,7 +708,9 @@ describe('IPC account lifecycle', () => {
     expect(clear).toHaveBeenCalledWith(profile)
     expect(mark).toHaveBeenCalledWith(profile.id, { email: '', dsid: '', name: profile.name })
     clear.mockClear()
-    vi.spyOn(ipatoolApi, 'revoke').mockRejectedValueOnce(new ApiError('offline', 'network', '', null))
+    vi.spyOn(ipatoolApi, 'revoke').mockRejectedValueOnce(
+      new ApiError('offline', 'network', '', null),
+    )
     expect(await call(IPC.AuthRevoke)).toMatchObject({ ok: false, code: 'network' })
     expect(clear).not.toHaveBeenCalled()
   })
@@ -426,7 +756,10 @@ describe('run:raw subcommand allow-list (audit P2-16)', () => {
     expect(info.ok).toBe(true)
 
     for (const sub of ['login', 'revoke']) {
-      const refused = (await call('run:raw', { args: ['auth', sub] })) as { ok: boolean; error: string }
+      const refused = (await call('run:raw', { args: ['auth', sub] })) as {
+        ok: boolean
+        error: string
+      }
       expect(refused.ok, sub).toBe(false)
       expect(refused.error).toMatch(/dedicated sign-in/)
     }
@@ -454,6 +787,16 @@ describe('queue:control action validation (audit P2-16)', () => {
 })
 
 describe('engine:install version validation (audit P2-16)', () => {
+  it('accepts the explicit nightly channel and validates standalone preparation', async () => {
+    await call('engine:install', 'nightly', true)
+    expect(state.installCalls).toEqual([['nightly', true]])
+    expect(await call('engine:prepare', 'nightly')).toMatchObject({
+      state: 'ready',
+      version: 'nightly',
+    })
+    expect(await call('engine:selections')).toEqual({})
+    expect(() => call('engine:prepare', '../../evil')).toThrow('Invalid engine selection')
+  })
   it('forwards a real version', async () => {
     await call('engine:install', '2.6.0', true)
     expect(state.installCalls).toEqual([['2.6.0', true]])
@@ -505,7 +848,10 @@ describe('IPC queue and artwork operations', () => {
     read.mockResolvedValueOnce(['com.example.app', '4242'].join(String.fromCharCode(10)))
     const enqueue = vi.spyOn(downloadQueue, 'enqueue')
     expect(await call(IPC.QueueImport)).toBe(2)
-    expect(enqueue).toHaveBeenCalledWith([expect.objectContaining({ bundleID: 'com.example.app' }), expect.objectContaining({ appId: 4242 })])
+    expect(enqueue).toHaveBeenCalledWith([
+      expect.objectContaining({ bundleID: 'com.example.app' }),
+      expect.objectContaining({ appId: 4242 }),
+    ])
   })
 
   it('normalizes artwork inputs and treats fetch failures as optional', async () => {
@@ -530,7 +876,9 @@ describe('IPC files and shell operations', () => {
     picker.mockResolvedValueOnce({ canceled: false, filePaths: [] })
     expect(await call(IPC.FsPickDirectory)).toBeNull()
     picker.mockResolvedValueOnce({ canceled: false, filePaths: ['/engine/ipatool'] })
-    expect(await call(IPC.FsPickFile, 'Engine', [{ name: 'Binary', extensions: ['*'] }])).toBe('/engine/ipatool')
+    expect(await call(IPC.FsPickFile, 'Engine', [{ name: 'Binary', extensions: ['*'] }])).toBe(
+      '/engine/ipatool',
+    )
     picker.mockResolvedValueOnce({ canceled: false, filePaths: [] })
     expect(await call(IPC.FsPickFile, undefined, [])).toBeNull()
   })
@@ -553,7 +901,9 @@ describe('IPC files and shell operations', () => {
 
   it('returns safe metadata for files that exist or disappear', async () => {
     const info = vi.spyOn(fs, 'stat')
-    info.mockResolvedValue({ size: 123, mtimeMs: 456, isDirectory: () => false } as Awaited<ReturnType<typeof fs.stat>>)
+    info.mockResolvedValue({ size: 123, mtimeMs: 456, isDirectory: () => false } as Awaited<
+      ReturnType<typeof fs.stat>
+    >)
     expect(await call(IPC.FsExists, '/downloads/app.ipa')).toBe(true)
     expect(await call(IPC.FsStatPackage, '/downloads/app.ipa')).toEqual({ size: 123, mtime: 456 })
     info.mockRejectedValue(new Error('missing'))
@@ -570,11 +920,23 @@ describe('IPC files and shell operations', () => {
     picker.mockResolvedValueOnce({ canceled: false, filePath: '' })
     expect(await call(IPC.TasksExport)).toBeNull()
     picker.mockResolvedValueOnce({ canceled: false, filePath: '/exports/log.txt' })
-    const task = { id: 't1', kind: 'search', label: 'Search', state: 'succeeded', exitCode: 0, command: 'ipatool search app', lines: [{ t: 0, stream: 'stdout', level: 'info', text: 'found' }] } as TaskRecord
+    const task = {
+      id: 't1',
+      kind: 'search',
+      label: 'Search',
+      state: 'succeeded',
+      exitCode: 0,
+      command: 'ipatool search app',
+      lines: [{ t: 0, stream: 'stdout', level: 'info', text: 'found' }],
+    } as TaskRecord
     vi.spyOn(taskRegistry, 'list').mockReturnValue([task])
     const write = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
     expect(await call(IPC.TasksExport)).toBe('/exports/log.txt')
-    expect(write).toHaveBeenCalledWith('/exports/log.txt', expect.stringContaining('stdout/info: found'), 'utf8')
+    expect(write).toHaveBeenCalledWith(
+      '/exports/log.txt',
+      expect.stringContaining('stdout/info: found'),
+      'utf8',
+    )
     expect(call(IPC.TasksList)).toEqual([task])
     const get = vi.spyOn(taskRegistry, 'get')
     call(IPC.TasksGet, 1)
@@ -622,13 +984,32 @@ describe('IPC window and event forwarding', () => {
 
   it('broadcasts source events and flashes only an unfocused live window', () => {
     const listeners = new Map<string, (...args: unknown[]) => void>()
-    vi.spyOn(taskRegistry, 'on').mockImplementation((channel, fn) => { listeners.set('task:' + String(channel), fn); return taskRegistry })
-    vi.spyOn(engineManager, 'on').mockImplementation((channel, fn) => { listeners.set('engine:' + String(channel), fn); return engineManager })
-    vi.spyOn(downloadQueue, 'on').mockImplementation((channel, fn) => { listeners.set('queue:' + String(channel), fn); return downloadQueue })
-    vi.spyOn(nativeTheme, 'on').mockImplementation((channel, fn) => { listeners.set('theme:' + channel, fn); return nativeTheme })
+    vi.spyOn(taskRegistry, 'on').mockImplementation((channel, fn) => {
+      listeners.set('task:' + String(channel), fn)
+      return taskRegistry
+    })
+    vi.spyOn(engineManager, 'on').mockImplementation((channel, fn) => {
+      listeners.set('engine:' + String(channel), fn)
+      return engineManager
+    })
+    vi.spyOn(downloadQueue, 'on').mockImplementation((channel, fn) => {
+      listeners.set('queue:' + String(channel), fn)
+      return downloadQueue
+    })
+    vi.spyOn(nativeTheme, 'on').mockImplementation((channel, fn) => {
+      listeners.set('theme:' + channel, fn)
+      return nativeTheme
+    })
     const win = liveWindow()
     registerEventForwarding()
-    for (const [source, channel] of [['task:created', 'task:created'], ['task:log', 'task:log'], ['task:finished', 'task:finished'], ['engine:status', 'engine:status'], ['queue:snapshot', 'queue:snapshot'], ['queue:progress', 'queue:progress']]) {
+    for (const [source, channel] of [
+      ['task:created', 'task:created'],
+      ['task:log', 'task:log'],
+      ['task:finished', 'task:finished'],
+      ['engine:status', 'engine:status'],
+      ['queue:snapshot', 'queue:snapshot'],
+      ['queue:progress', 'queue:progress'],
+    ]) {
       listeners.get(source!)!({ id: 'event' })
       expect(win.webContents.send).toHaveBeenLastCalledWith(channel, { id: 'event' })
     }

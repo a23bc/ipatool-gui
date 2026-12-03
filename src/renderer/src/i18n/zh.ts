@@ -70,7 +70,7 @@ export const zh: Dict = {
   'nav.section.library': '资源库',
   'nav.section.tools': '工具',
 
-  'statusbar.engine': '引擎',
+  'statusbar.engine': '默认引擎',
   'statusbar.account': '账户',
   'statusbar.queue': '队列',
   'statusbar.ready': '就绪',
@@ -110,8 +110,9 @@ export const zh: Dict = {
   'auth.signIn': '登录',
   'auth.signOut': '退出登录',
   'auth.title': '登录 App Store',
-  'auth.subtitle': '凭据直接交给 ipatool，由它存入系统钥匙串。本程序不会保存你的密码。',
-  'auth.subtitleNew': '正在登录「{name}」。每个账户各自持有一份会话，之后来回切换不会把其他账户挤下线。',
+  'auth.subtitle': '登录信息直接交给 ipatool，按下方所选方式保存会话。',
+  'auth.subtitleNew':
+    '正在登录「{name}」。每个账户各自持有一份会话，之后来回切换不会把其他账户挤下线。',
   'auth.email': 'Apple ID（邮箱或手机号）',
   'auth.password': '密码',
   'auth.emailPlaceholder': 'you@example.com 或 +86 138…',
@@ -126,6 +127,13 @@ export const zh: Dict = {
   'auth.2fa.resend': '重新登录',
   'auth.success': '已登录：{email}',
   'auth.slow': '首次登录需要 Apple 下发会话，可能要等一分钟。',
+  'auth.storage': '此账户的凭据存储',
+  'auth.storage.switching': '正在切换存储方式，完成后即可登录…',
+  'auth.storage.macNote':
+    '当前使用 macOS 钥匙串，可能反复要求本机登录密码。可改用独立加密存储，需使用兼容引擎。',
+  'auth.storage.systemNote': '使用引擎原有的凭据存储方式。',
+  'auth.storage.encryptedNote':
+    '会话保存为独立加密文件，新增账户沿用此选择。GUI 保护密钥时仍可能请求系统授权。',
   'auth.revoke.title': '退出登录？',
   'auth.revoke.body': '这会吊销本机保存的 App Store 凭据，之后需要重新登录才能搜索或下载。',
   'auth.revoke.confirm': '吊销凭据',
@@ -157,10 +165,14 @@ export const zh: Dict = {
   'accounts.remove': '移除',
   'accounts.remove.title': '要移除这个账户吗？',
   'accounts.remove.body':
-    '「{name}」在本机的会话目录、已保存的凭据和下载记录都会被删除。Apple ID 本身不受影响。',
+    '将取消「{name}」的未完成下载，并删除此账户在本机的会话目录、已保存的凭据及下载记录。已下载的文件和下载中的临时文件会保留，其他账户及 Apple ID 本身不受影响。',
   'accounts.remove.confirm': '移除账户',
   'accounts.remove.done': '账户已移除',
-  'accounts.remove.disabled': '请先切换到其他账户再移除它。',
+  'accounts.remove.failed': '未能移除账户',
+  'accounts.remove.diskError':
+    '无法删除此账户的会话目录，账户已保留。请检查本机数据目录的权限后重试。',
+  'accounts.remove.last': '移除后将回到未登录状态，可以登录任意 Apple ID；凭据存储方式会保留。',
+  'auth.existingSession': '此存储方式下已有 {email} 的会话，本次登录会更新该会话，不会重复添加。',
   'accounts.row.noSession': '无会话 — 请登录',
   'accounts.badge.active': '当前',
   'accounts.badge.noSession': '未登录',
@@ -169,7 +181,13 @@ export const zh: Dict = {
   'accounts.conflict.unreadable-slot':
     '已保存的凭据无法读回，因此再次切换回该账户时需要重新输入密码。',
   'accounts.store.file': '独立凭据',
+  'accounts.store.encrypted': '独立加密',
+  'accounts.store.system': '原有存储',
   'accounts.store.os': '共享钥匙串',
+  'accounts.duplicateSessions':
+    '列表中有同一 Apple ID 的多份本地会话，请按存储方式和备注区分。移除其中一份会话前，请确认另一份可以正常使用。',
+  'accounts.slot.mixed':
+    '当前保留了不同存储方式的会话：独立加密会话使用各自的加密文件；共享钥匙串会话使用系统钥匙串。每次操作使用所选会话的存储方式。',
   'accounts.slot.perAccount': '每个账户各自保存一份加密凭据，登录其中一个不会影响其他账户。',
   'accounts.slot.sharedManaged':
     'macOS 把 ipatool 的凭据放在登录钥匙串的同一个条目里，所有 ipatool 进程共用。本程序会在使用前把当前账户写入该条目，同时为每个账户保留一份加密副本，因此切换无需重新输入密码。',
@@ -252,7 +270,6 @@ export const zh: Dict = {
   'purchases.purchasedOn': '购买于 {date}',
   'purchases.paidCount': '{n} 个付费应用',
 
-
   'auth.rememberPassword': '记住密码（在本机加密保存），以便一键切换回该账户',
 
   /* ---------------- downloads ---------------- */
@@ -260,7 +277,42 @@ export const zh: Dict = {
   'downloads.empty.title': '暂无下载任务',
   'downloads.empty.body': '从搜索或已购项目添加应用。下载会在队列中执行，可配置并行数。',
   'downloads.concurrency': '并行数',
-  'downloads.clearFinished': '清除已完成',
+  'downloads.clearFinished': '清除结束记录',
+  'downloads.clearHint': '清除已完成和已取消的记录，保留下载文件。',
+  'downloads.retryFailed': '重试失败项',
+  'downloads.batchScope': '批量操作作用于整个队列，不受当前筛选影响。',
+  'downloads.bulkFailed': '{n} 个任务操作失败，请重试。',
+  'downloads.total': '{n} 个任务',
+  'downloads.destination': '保存到',
+  'downloads.filterLabel': '按下载状态筛选',
+  'downloads.filter.all': '全部',
+  'downloads.filter.active': '进行中',
+  'downloads.filter.paused': '已暂停',
+  'downloads.filter.error': '失败',
+  'downloads.filter.done': '已完成',
+  'downloads.filter.canceled': '已取消',
+  'downloads.filteredEmpty': '此状态下暂无任务',
+  'downloads.filteredEmptyHint': '其他状态的任务仍保留在队列中。',
+  'downloads.showAll': '查看全部任务',
+  'downloads.sizeUnknown': '大小未知',
+  'downloads.fileUnavailable': '未记录文件路径',
+  'downloads.details': '任务详情',
+  'downloads.detail.bundle': 'Bundle ID',
+  'downloads.detail.version': '应用版本',
+  'downloads.detail.account': '下载账户',
+  'downloads.detail.destination': '文件位置',
+  'downloads.detail.size': '文件大小',
+  'downloads.detail.added': '添加时间',
+  'downloads.detail.attempts': '尝试次数',
+  'downloads.detail.error': '原始错误信息',
+  'downloads.accountUnknown': '原账户不可用 / 旧版记录',
+  'downloads.copyError': '复制错误信息',
+  'downloads.restart': '从头重新下载…',
+  'downloads.removeHint': '移除队列记录，保留已下载和未完成的文件',
+  'downloads.cancelHint': '取消下载，保留未完成文件以便重试',
+  'downloads.status.queued': '等待空闲下载名额，可暂停或取消。',
+  'downloads.status.waiting': '正在准备下载…',
+  'downloads.status.canceled': '已取消，可重试；未完成的文件会保留。',
   'downloads.pauseAll': '全部暂停',
   'downloads.resumeAll': '全部继续',
   'downloads.import': '导入列表…',
@@ -284,14 +336,17 @@ export const zh: Dict = {
   'downloads.action.moveUp': '上移',
   'downloads.action.moveDown': '下移',
   'downloads.progress.of': '/ {total}',
+  'downloads.progress.label': '下载进度',
   'downloads.progress.remaining': '剩余 {eta}',
   'downloads.progress.done': '完成',
   'downloads.resumeHint': '暂停会保留未完成文件，继续时从断点接着下。',
   'downloads.reloginRequired': '需要重新登录一次才能下载',
   'downloads.reloginHint': '用同一个 Apple ID 登录即可，队列和已购记录都会保留。',
   'downloads.deletePartial.title': '丢弃未完成文件？',
-  'downloads.deletePartial.body': '下次将从 0 字节重新开始。当长时间暂停后 Apple 拒绝续传范围（HTTP 416）时使用。',
+  'downloads.deletePartial.body':
+    '下次将从 0 字节重新开始。当长时间暂停后 Apple 拒绝续传范围（HTTP 416）时使用。',
   'downloads.deletePartial.confirm': '丢弃并重新下载',
+  'downloads.deletePartial.failed': '未找到可丢弃的文件，或文件无法删除。可先尝试普通重试。',
   'downloads.summary': '已完成 {done} · 进行中 {active} · 排队 {queued}',
 
   /* ---------------- activity ---------------- */
@@ -328,6 +383,33 @@ export const zh: Dict = {
 
   /* ---------------- settings ---------------- */
   'settings.title': '设置',
+  'settings.subtitle': '按类别调整应用偏好与运行方式。',
+  'settings.autosave': '更改会自动保存',
+  'settings.categories': '设置分类',
+  'settings.saveFailed': '未能保存此项设置',
+  'settings.section.general': '通用',
+  'settings.description.general': '调整外观、语言，以及浏览 App Store 时的默认选项。',
+  'settings.description.downloads': '设置文件保存位置、并行下载数和队列行为。',
+  'settings.description.engine': '管理 ipatool、更新方式，以及各模块使用的独立版本。',
+  'settings.description.account': '管理登录账户、凭据保存方式和会话。',
+  'settings.description.advanced': '日志、本地数据与维护操作。通常保留默认值即可。',
+  'settings.description.about': '查看程序版本、检查更新和了解项目信息。',
+  'settings.group.browsing': '浏览默认值',
+  'settings.group.artwork': '应用图标',
+  'settings.group.storage': '存储与并行下载',
+  'settings.group.queue': '队列与通知',
+  'settings.group.licences': '应用许可',
+  'settings.group.engineManagement': '引擎与版本',
+  'settings.group.credentials': '凭据与会话',
+  'settings.group.logs': '日志',
+  'settings.group.data': '本地数据',
+  'settings.group.maintenance': '维护操作',
+  'settings.artwork.cacheHelp': '删除已缓存的图标，需要时会重新获取。',
+  'settings.engine.customTitle': '自定义引擎与下载镜像',
+  'settings.engine.customHelp': '使用自己的 ipatool，或调整引擎下载来源。',
+  'settings.engine.releasesFailed': '未能加载版本列表，请检查网络或镜像后重试。',
+  'settings.advanced.dataHelp': '打开存放偏好设置、引擎缓存和账户状态的数据目录。',
+  'settings.advanced.resetHelp': '恢复应用偏好设置，保留账户、登录会话和钥匙串设置。',
   'settings.section.engine': 'ipatool 引擎',
   'settings.section.account': '账户',
   'settings.section.downloads': '下载',
@@ -336,9 +418,31 @@ export const zh: Dict = {
   'settings.section.about': '关于',
 
   'settings.engine.status': '状态',
-  'settings.engine.installHelp': '从 GitHub Releases 下载所选版本，并校验官方发布的 SHA-256。',
+  'settings.engine.installHelp':
+    '从对应的 GitHub Releases 下载并校验 SHA-256，安装成功后设为默认引擎。各模块的独立选择不受影响。',
   'settings.engine.path': '可执行文件位置',
-  'settings.engine.pathHelp': '留空则自动检测。',
+  'settings.engine.pathHelp': '默认引擎选择“自动检测 / 自定义路径”时生效，留空则自动检测。',
+  'settings.routing.title': '模块引擎版本',
+  'settings.routing.expandHelp': '按需展开，为各模块选择上游正式版或不同构建渠道。',
+  'settings.routing.default': '默认引擎（登录 / 账户）',
+  'settings.routing.defaultHelp': '立即保存，下次任务生效。可为各模块单独指定版本。',
+  'settings.routing.system': '自动检测 / 自定义路径',
+  'settings.routing.inherit': '跟随默认引擎',
+  'settings.routing.restoreDefaults': '一键恢复默认',
+  'settings.routing.restoreHelp': '将所有模块恢复为“跟随默认引擎”，默认引擎本身保持不变。',
+  'settings.routing.restored': '所有模块已恢复为跟随默认引擎',
+  'settings.routing.nightly': 'Nightly（上游 main，无补丁）',
+  'settings.routing.search': '搜索',
+  'settings.routing.purchases': '已购列表',
+  'settings.routing.versions': '版本查询 / 版本详情',
+  'settings.routing.download': '下载 / 获取许可',
+  'settings.routing.prepare': '安装所选版本',
+  'settings.routing.refreshNightly': '获取最新 Nightly',
+  'settings.routing.preparing': '准备中…',
+  'settings.routing.onDemand': '尚未安装，首次使用时自动下载。',
+  'settings.routing.manual': '尚未安装，请先安装所选版本（自动安装已关闭）。',
+  'settings.routing.help':
+    '原版正式版本来自上游发布。三个渠道由 a23bc/ipatool-nightly 自行构建：Nightly 无补丁；Nightly Patch 基于 main；Stable Patch 基于上游正式版。仅两个 Patch 渠道支持独立加密。各渠道独立保存并手动更新；切换引擎不等于隔离账户。',
   'settings.engine.detected': '已检测到：{path}（{source}）',
   'settings.engine.notDetected': '未检测到 ipatool',
   'settings.engine.source.settings': '来自设置',
@@ -347,14 +451,16 @@ export const zh: Dict = {
   'settings.engine.source.managed': '由本程序管理',
   'settings.engine.redetect': '重新检测',
   'settings.engine.autoInstall': '缺失时自动下载',
-  'settings.engine.autoInstallHelp': '从 majd/ipatool 的 Releases 获取，并校验 SHA-256。',
+  'settings.engine.autoInstallHelp': '从所选渠道的发布仓库获取，并校验 SHA-256 与构建来源。',
   'settings.engine.autoCheck': '启动时检查 ipatool 更新',
-  'settings.engine.autoCheckHelp': '启动后查询 ipatool 是否有新版本并提示；不会自动安装，确认后才会更新。',
+  'settings.engine.autoCheckHelp':
+    '启动后查询 ipatool 是否有新版本并提示；不会自动安装，确认后才会更新。',
   'settings.engine.version': '要安装的版本',
   'settings.engine.versionLatest': '最新版本',
   'settings.engine.releasesLoading': '正在加载版本列表…',
   'settings.engine.uninstall': '删除托管副本',
-  'settings.engine.uninstallHelp': '只删除本程序自己下载的那一份。',
+  'settings.engine.uninstallHelp':
+    '仅删除旧版单文件托管引擎。模块版本缓存保留，避免影响其他模块和运行中的任务。',
   'settings.engine.updateTo': '发现新版 ipatool {version}',
   'settings.engine.updateNow': '更新到 {version}',
   'settings.engine.updateHelp': '替换本程序管理的副本；系统自带的 ipatool 不会被改动。',
@@ -365,8 +471,47 @@ export const zh: Dict = {
   'settings.engine.info': '路径信息',
 
   'settings.account.passphrase': '钥匙串口令',
+  'settings.account.storage': '当前账户的凭据存储',
+  'settings.account.storageHelp':
+    '切换当前账户的存储方式，新增账户沿用当前账户的选择。两种模式使用独立会话，首次切换需要重新登录；原会话保留，可随时切回。切换前请完成此账户的任务。',
+  'settings.account.storage.system': '原有方式（由 ipatool 选择后端）',
+  'settings.account.storage.encrypted-file': '独立加密存储（需 Patch 引擎）',
+  'settings.account.storageEncryptedNote':
+    '凭据（含 Apple 密码）与 Cookie 按账户加密，密钥由系统安全存储保护。需 Stable Patch / Nightly Patch；普通 Nightly 不支持，模块选择不兼容引擎会被拦截。首次授权、钥匙串锁定或签名变化仍可能询问密码。恢复需匹配的密钥设置和加密文件，丢失密钥无法解密。',
+  'encryption.title': '启用独立加密存储',
+  'encryption.intro':
+    '这项功能需要我们自行构建、加入加密会话补丁的 ipatool。普通上游正式版和普通 Nightly 均不支持。请先了解差异，再确认下载与切换。',
+  'encryption.benefits': '能改善什么',
+  'encryption.benefit.prompts':
+    'ipatool 直接读取加密文件，减少对共享钥匙串条目的反复访问授权，尤其适合受 macOS 密码弹窗困扰的情况。',
+  'encryption.benefit.isolation':
+    '每个账户独立保存凭据和 Cookie，使用 AES-256-GCM 加密；账户密钥通过一次性输入管道传递。',
+  'encryption.limits': '代价与限制',
+  'encryption.limit.trust':
+    '这是我们维护补丁的非官方引擎，需要信任本仓库和后续维护。macOS 引擎仅临时签名，未做 Developer ID 签名或公证；CI 不验证真实 Apple 登录与下载。',
+  'encryption.limit.system':
+    'GUI 仍用系统安全存储保护密钥。首次授权、钥匙串锁定或签名变化时仍可能出现系统密码框，不能保证完全不弹。',
+  'encryption.limit.recovery':
+    '加密内容包含 Apple 密码。恢复时必须同时保留加密文件及含匹配密钥的设置，并能解锁系统保护；丢失密钥不能靠重新生成来恢复。',
+  'encryption.limit.session':
+    '这是独立的会话，首次使用通常需要重新登录；原存储会话保留，可切回。所有模块必须使用兼容引擎，同一账户的操作会依次执行。新增账户沿用此存储选择。',
+  'encryption.engine': '用于独立加密的引擎',
+  'encryption.current': '使用当前已安装的兼容引擎',
+  'encryption.currentHelp':
+    '保留当前路由，启用前逐一检查默认引擎与各模块；有任何不兼容项就停止切换。',
+  'encryption.stableHelp':
+    '推荐：基于上游最新正式发布的版本，加入相同补丁。稳定的是上游基线，我们的补丁仍可能引入问题。',
+  'encryption.nightlyHelp':
+    '基于上游 main 加入相同补丁，可尝试尚未发布的修复，也可能遇到新回归。它与无补丁的普通 Nightly 分开发布。',
+  'encryption.routing':
+    '确认后下载（已安装则复用）所选 Patch，将全局默认引擎改为该渠道，所有模块恢复为跟随默认，影响所有账户的后续任务。下载或验证失败时保留原存储和引擎选择。',
+  'encryption.keepRouting': '只为此账户切换存储方式。当前引擎与各模块的版本选择保持不变。',
+  'encryption.download': '下载 Patch 并启用',
+  'encryption.enable': '检查引擎并启用',
+  'encryption.preparing': '正在准备引擎与加密存储…',
+  'settings.account.storageChanged': '凭据存储已切换；若尚无会话，请登录一次',
   'settings.account.passphraseHelp':
-    'ipatool 会把 Apple 凭据加密存放在钥匙串文件里。在 Windows（以及没有 secret service 的 Linux）上需要口令。选择「托管」会为每个账户各自生成一份口令并存入系统钥匙串，你完全不用管。',
+    '此选项仅为 ipatool 的文件后端提供解锁口令。Windows 与本程序隔离的 Linux 使用文件后端；macOS 通常使用系统 Keychain，此口令不能代替系统授权。托管模式为每个账户生成独立口令并由系统安全存储保护。',
   'settings.account.passphraseMode.auto': '托管（推荐）',
   'settings.account.passphraseMode.manual': '使用我自己的口令',
   'settings.account.passphraseMode.none': '不传口令（使用系统钥匙串）',
@@ -384,9 +529,11 @@ export const zh: Dict = {
   'settings.downloads.dir': '下载目录',
   'settings.downloads.dirHelp': 'ipatool 会以 <bundleID>_<appID>_<version>.ipa 命名并存到该目录。',
   'settings.downloads.concurrency': '并行下载数',
-  'settings.downloads.concurrencyHelp': '每个下载都是独立的 ipatool 进程。数值越大越占带宽，也更容易触发 Apple 限流。',
+  'settings.downloads.concurrencyHelp':
+    '每个下载都是独立的 ipatool 进程。数值越大越占带宽，也更容易触发 Apple 限流。',
   'settings.downloads.autoPurchase': '需要时自动获取许可',
-  'settings.downloads.autoPurchaseHelp': '默认关闭；开启后会加上 --purchase，先把免费应用加入你的账户。',
+  'settings.downloads.autoPurchaseHelp':
+    '默认关闭；开启后会加上 --purchase，先把免费应用加入你的账户。',
   'settings.downloads.defaultPlatform': '默认平台',
   'settings.downloads.searchLimit': '默认搜索结果数',
   'settings.downloads.pageSize': '已购项目每页数量',
@@ -410,7 +557,8 @@ export const zh: Dict = {
   'settings.advanced.openSettingsFile': '打开配置文件',
   'settings.advanced.openUserData': '打开数据目录',
   'settings.advanced.reset': '重置全部设置',
-  'settings.advanced.resetConfirm': '确定将偏好设置恢复为默认值？账户、登录会话及钥匙串设置会保留。',
+  'settings.advanced.resetConfirm':
+    '确定将偏好设置恢复为默认值？账户、登录会话及钥匙串设置会保留。',
 
   'settings.about.version': '程序版本',
   'settings.about.electron': 'Electron',
@@ -420,14 +568,16 @@ export const zh: Dict = {
   'settings.about.upstream': 'ipatool 上游',
   'settings.about.checkUpdate': '检查更新',
   'settings.about.autoCheck': '启动时检查更新',
-  'settings.about.autoCheckHelp': '只向 GitHub 查询最新版本号，不会自动下载；确认后打开 Releases 页面。',
+  'settings.about.autoCheckHelp':
+    '只向 GitHub 查询最新版本号，不会自动下载；确认后打开 Releases 页面。',
   'settings.about.updateAvailable': '有新版本 {version}',
   'settings.about.updateLatest': '已经是最新版本',
   'settings.about.updateNone': '当前构建未配置更新检查',
   'settings.about.updateFailed': '无法检查更新',
   'settings.about.license':
     '本前端采用 MIT 许可。ipatool 是 majd 的独立 MIT 项目，本程序不重新分发它。',
-  'settings.about.disclaimer': '请只下载你有权获取的应用。自动化访问可能导致 Apple ID 被限流或标记。',
+  'settings.about.disclaimer':
+    '请只下载你有权获取的应用。自动化访问可能导致 Apple ID 被限流或标记。',
 
   /* ---------------- command palette ---------------- */
   'palette.placeholder': '输入命令或搜索…',
@@ -490,7 +640,8 @@ export const zh: Dict = {
   'errors.passphrase-required': 'ipatool 需要钥匙串口令',
   'errors.passphrase-required.hint': '在 设置 → 账户 里填一个，或把口令模式改为「托管」。',
   'errors.passphrase-invalid': '钥匙串口令不正确',
-  'errors.passphrase-invalid.hint': '已保存的凭据是用另一个口令加密的。填入你在终端里用过的那个，或退出登录后重来。',
+  'errors.passphrase-invalid.hint':
+    '已保存的凭据是用另一个口令加密的。填入你在终端里用过的那个，或退出登录后重来。',
   'errors.not-signed-in': '尚未登录',
   'errors.not-signed-in.hint': '请从账户菜单登录 App Store。',
   'errors.bad-credentials': 'Apple 拒绝了邮箱或密码',
@@ -517,7 +668,8 @@ export const zh: Dict = {
   'errors.proxy': '代理错误',
   'errors.proxy.hint': '系统代理拒绝了连接，请检查代理设置。',
   'errors.resume-failed': '无法续传',
-  'errors.resume-failed.hint': 'Apple 拒绝了字节范围请求，通常发生在长时间暂停之后。请丢弃未完成文件后重试。',
+  'errors.resume-failed.hint':
+    'Apple 拒绝了字节范围请求，通常发生在长时间暂停之后。请丢弃未完成文件后重试。',
   'errors.platform-mismatch': '该安装包不支持所选平台',
   'errors.platform-mismatch.hint': '换一个平台再试。',
   'errors.disk': '文件系统错误',
@@ -530,6 +682,8 @@ export const zh: Dict = {
   'errors.profile-required.hint': '请先切换到一个账户再重试。',
   'errors.profile-not-found': '该任务所属的账户已不存在',
   'errors.profile-not-found.hint': '请移除它并在当前账户下重新加入下载队列。',
+  'errors.profile-busy': '此账户仍有操作正在结束，或正在变更凭据存储',
+  'errors.profile-busy.hint': '账户已保留，请稍候再试。',
   'errors.canceled': '已取消',
   'errors.canceled.hint': '操作在完成前被中止。',
   'errors.unknown': 'ipatool 返回了错误',
@@ -544,9 +698,13 @@ export const zh: Dict = {
   'engine.errors.extract-failed': '无法解开发布包',
   'engine.errors.extract-failed.hint': '下载可能不完整，请重试。',
   'engine.errors.unsupported-arch': '当前平台没有对应的 ipatool 构建',
-  'engine.errors.unsupported-arch.hint': 'ipatool 仅提供 windows/macos/linux 的 amd64 与 arm64。请手动安装后在设置中指定。',
+  'engine.errors.unsupported-arch.hint':
+    'ipatool 仅提供 windows/macos/linux 的 amd64 与 arm64。请手动安装后在设置中指定。',
   'engine.errors.not-executable': '该文件没有可执行权限',
   'engine.errors.not-executable.hint': '在 macOS/Linux 上执行：chmod +x <路径>。',
   'engine.errors.network': '无法连接 GitHub',
-  'engine.errors.network.hint': '检查网络，或在设置中配置 GitHub 镜像。'
+  'engine.errors.network.hint': '检查网络，或在设置中配置 GitHub 镜像。',
+  'settings.routing.nightly-patch': 'Nightly Patch（main + 补丁）',
+  'settings.routing.stable-patch': 'Stable Patch（正式版 + 补丁，推荐）',
+  'settings.routing.refreshChannel': '获取渠道最新构建',
 }

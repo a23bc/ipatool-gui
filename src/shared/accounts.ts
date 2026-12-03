@@ -335,17 +335,16 @@ export function securityReadArgs(): string[] {
  * Command fed to `security -i` to (re)write the shared slot.
  *
  * `-U` updates the existing item in place, which is what keeps ipatool's own
- * `Set` semantics (AddItem, then UpdateItem on duplicate) intact. `-A` grants
- * every application access instead of binding the ACL to whoever wrote the item
- * last: without it the item written by the GUI would make the *next* `ipatool`
- * run prompt for Keychain authorisation, turning account switching into a modal
- * dialog the user cannot answer from inside the app.
+ * `Set` semantics (AddItem, then UpdateItem on duplicate) intact. An empty
+ * trusted-app list asks the OS to authorize access rather than granting all
+ * applications access or automatically trusting the security helper.
  */
 export function securityWriteCommand(data: string): string {
   return securityInteractiveCommand([
     'add-generic-password',
     '-U',
-    '-A',
+    '-T',
+    '',
     '-s',
     IPATOOL_KEYCHAIN_SERVICE,
     '-a',

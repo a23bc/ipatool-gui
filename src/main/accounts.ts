@@ -38,11 +38,20 @@
 
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { app } from 'electron'
-import type { AccountProfile, AccountView, AccountsSnapshot, CredentialStore, NodePlatform } from '../shared/types'
+import type {
+  AccountProfile,
+  AccountView,
+  AccountsSnapshot,
+  CredentialStorageMode,
+  CredentialStore,
+  NodePlatform,
+  StoredSessionIdentity,
+  Settings,
+} from '../shared/types'
 import {
   LEGACY_STATE_DIRNAME,
   XDG_STATE_SUBDIR,
@@ -57,18 +66,18 @@ import {
   profileIdentity,
   sameIdentity,
   slotOwner,
-  sortAccounts
+  sortAccounts,
 } from '../shared/accounts'
 import type { IpatoolErrorCode } from '../shared/ipatool/errors'
 import { fileExists } from './paths'
 import { readSlot, slotBridge, writeSlot } from './keyringSlot'
-import { decryptSecret, encryptSecret, settingsStore } from './settings'
+import { decryptSecret, encryptSecret, encryptionAvailable, settingsStore } from './settings'
 
 /** Failure that the IPC layer turns into a translated, actionable message. */
 export class AccountError extends Error {
   constructor(
     message: string,
-    readonly code: IpatoolErrorCode
+    readonly code: IpatoolErrorCode,
   ) {
     super(message)
     this.name = 'AccountError'
@@ -76,7 +85,6 @@ export class AccountError extends Error {
 }
 
 const ENCRYPTED_PREFIX = 'enc:v1:'
-const AUTO_LABEL = /^account\s+\d+$/i
 
 /* ------------------------------------------------------------------ *
  * paths
@@ -94,6 +102,10 @@ function accountDir(id: string): string {
 /** Value handed to ipatool as `XDG_STATE_HOME`; it appends `/ipatool`. */
 export function stateDirFor(id: string): string {
   return path.join(accountDir(id), 'state')
+}
+
+export function encryptedStateDirFor(id: string): string {
+  return path.join(accountDir(id), 'encrypted-state')
 }
 
 /**
@@ -121,6 +133,7 @@ export interface AccountLease {
   env: Record<string, string>
   /** `--keychain-passphrase` value for this account. */
   passphrase: string
+  encryptedSession?: boolean
   /** Must be called once the command has finished. */
   release: () => void
 }
@@ -134,9 +147,16 @@ export class AccountRegistry extends EventEmitter {
   private migration: Promise<{ adopted: boolean; quarantined: string | null } | null> | null = null
   /** Accounts whose session last answered with a foreign identity. */
   private readonly conflicts = new Map<string, AccountView['conflict']>()
+  /** Keep the remembered identity when a probe finds that its session is gone. */
+  private readonly signedOut = new Set<string>()
   /** FIFO lock serialising use of a machine-wide credential slot. */
   private slotChain: Promise<void> = Promise.resolve()
   private readonly passphraseRequests = new Map<string, Promise<string>>()
+  private readonly activeLeases = new Map<string, number>()
+  private readonly storageChanges = new Set<string>()
+  private readonly sessionChains = new Map<string, Promise<void>>()
+  /** Resolve repeated sign-ins after the preceding login has recorded its identity. */
+  private loginChain: Promise<void> = Promise.resolve()
 
   /* ---------------- accessors ---------------- */
 
@@ -150,11 +170,7 @@ export class AccountRegistry extends EventEmitter {
 
   active(): AccountProfile {
     const settings = settingsStore.getInternal()
-    return (
-      this.get(settings.activeAccountId) ??
-      sortAccounts(this.list())[0] ??
-      this.create('')
-    )
+    return this.get(settings.activeAccountId) ?? sortAccounts(this.list())[0] ?? this.create('')
   }
 
   get activeId(): string {
@@ -176,7 +192,12 @@ export class AccountRegistry extends EventEmitter {
    * first slot look pointless.
    */
   private isUnused(profile: AccountProfile): boolean {
-    return !this.hasRecordedSession(profile) && profile.remark.trim() === ''
+    return (
+      !this.hasRecordedSession(profile) &&
+      profile.remark.trim() === '' &&
+      !profile.alternateSession?.email &&
+      !profile.alternateSession?.dsid
+    )
   }
 
   view(profile: AccountProfile): AccountView {
@@ -185,13 +206,15 @@ export class AccountRegistry extends EventEmitter {
       name: profile.name,
       remark: profile.remark,
       email: profile.email,
-      signedIn: this.hasRecordedSession(profile),
+      signedIn: this.hasRecordedSession(profile) && !this.signedOut.has(profile.id),
       active: profile.id === this.activeId,
-      credentialStore: profile.credentialStore,
-      stateDir: stateDirFor(profile.id),
+      credentialStore:
+        profile.credentialStorage === 'encrypted-file' ? 'file' : profile.credentialStore,
+      credentialStorage: profile.credentialStorage ?? 'system',
+      stateDir: this.stateDir(profile),
       createdAt: profile.createdAt,
       lastUsedAt: profile.lastUsedAt,
-      conflict: this.conflicts.get(profile.id) ?? null
+      conflict: this.conflicts.get(profile.id) ?? null,
     }
   }
 
@@ -205,12 +228,14 @@ export class AccountRegistry extends EventEmitter {
       // "Account 1" before the user has ever signed in. `activeId` still points
       // at one, which is exactly why the UI treats "active but not listed" as
       // "not signed in".
-      accounts: profiles.filter((profile) => !this.isUnused(profile)).map((profile) => this.view(profile)),
+      accounts: profiles
+        .filter((profile) => !this.isUnused(profile))
+        .map((profile) => this.view(profile)),
       activeId,
       credentialSlot: shared ? 'os' : 'file',
       slotBridge: shared ? (bridge.available ? 'available' : 'unavailable') : 'not-needed',
       slotDetail: bridge.detail,
-      legacy: this.migration ? await this.migration.catch(() => null) : null
+      legacy: this.migration ? await this.migration.catch(() => null) : null,
     }
   }
 
@@ -243,7 +268,12 @@ export class AccountRegistry extends EventEmitter {
   /** Creates a fresh, empty account. */
   create(remark: string): AccountProfile {
     const current = this.list()
-    const { name, counter } = allocateAccountName(current, settingsStore.getInternal().accountCounter)
+    const credentialStorage =
+      this.get(settingsStore.getInternal().activeAccountId)?.credentialStorage ?? 'system'
+    const { name, counter } = allocateAccountName(
+      current,
+      settingsStore.getInternal().accountCounter,
+    )
     const now = Date.now()
     const profile: AccountProfile = {
       id: newAccountId(now, randomBytes(4).toString('hex')),
@@ -253,8 +283,14 @@ export class AccountRegistry extends EventEmitter {
       dsid: '',
       credentialStore: 'unknown',
       passphrase: '',
+      credentialStorage,
+      // Inherit the policy, never another account's encryption key.
+      encryptedSessionKey:
+        credentialStorage === 'encrypted-file'
+          ? encryptSecret(randomBytes(32).toString('base64url'))
+          : '',
       createdAt: now,
-      lastUsedAt: now
+      lastUsedAt: now,
     }
     this.commit([...current, profile], profile.id, counter)
     return profile
@@ -271,7 +307,15 @@ export class AccountRegistry extends EventEmitter {
    */
   add(remark = ''): AccountProfile {
     const note = remark.trim()
-    const reusable = note === '' ? sortAccounts(this.list()).find((account) => this.isUnused(account)) : undefined
+    const storage =
+      this.get(settingsStore.getInternal().activeAccountId)?.credentialStorage ?? 'system'
+    const reusable =
+      note === ''
+        ? sortAccounts(this.list()).find(
+            (account) =>
+              this.isUnused(account) && (account.credentialStorage ?? 'system') === storage,
+          )
+        : undefined
     if (reusable) {
       this.activate(reusable.id)
       void this.ensureDirs(reusable)
@@ -285,7 +329,7 @@ export class AccountRegistry extends EventEmitter {
 
   setRemark(id: string, remark: string): AccountProfile | null {
     const accounts = this.list().map((account) =>
-      account.id === id ? { ...account, remark: remark.trim().slice(0, 200) } : account
+      account.id === id ? { ...account, remark: remark.trim().slice(0, 200) } : account,
     )
     this.commit(accounts, this.activeId)
     return this.get(id)
@@ -295,17 +339,111 @@ export class AccountRegistry extends EventEmitter {
     const target = this.get(id)
     if (!target || target.credentialStore === store) return
     const accounts = this.list().map((account) =>
-      account.id === id ? { ...account, credentialStore: store } : account
+      account.id === id ? { ...account, credentialStore: store } : account,
     )
     this.commit(accounts, this.activeId)
+  }
+
+  /** Switch directories and identities, leaving the other mode intact for rollback. */
+  async setCredentialStorage(
+    id: string,
+    mode: CredentialStorageMode,
+    routing?: Pick<Settings, 'defaultEngine' | 'engineVersion' | 'moduleEngines'>,
+  ): Promise<void> {
+    if (mode !== 'system' && mode !== 'encrypted-file')
+      throw new Error('Invalid credential storage mode')
+    const profile = this.get(id)
+    if (!profile) throw new AccountError('That account no longer exists', 'profile-not-found')
+    if (this.storageChanges.has(id)) {
+      throw new Error('Credential storage is being changed. Try again after it finishes.')
+    }
+    if ((profile.credentialStorage ?? 'system') === mode) return
+    if ((this.activeLeases.get(id) ?? 0) > 0) {
+      throw new Error(
+        'Wait for this account’s running commands to finish before changing credential storage.',
+      )
+    }
+    this.storageChanges.add(id)
+    try {
+      let sealedKey = profile.encryptedSessionKey ?? ''
+      if (mode === 'encrypted-file') {
+        if (!encryptionAvailable())
+          throw new Error(
+            'Secure OS encryption is unavailable. Encrypted session storage cannot be enabled.',
+          )
+        if (!sealedKey) {
+          const files = await readdir(path.join(encryptedStateDirFor(id), XDG_STATE_SUBDIR)).catch(
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === 'ENOENT') return []
+              throw error
+            },
+          )
+          if (files.some((file) => file.endsWith('.enc'))) {
+            throw new Error(
+              'The encrypted session key is missing. Restore its settings backup before continuing.',
+            )
+          }
+          sealedKey = encryptSecret(randomBytes(32).toString('base64url'))
+        }
+        if (!/^[A-Za-z0-9_-]{43}$/.test(decryptSecret(sealedKey))) {
+          throw new Error('The encrypted session key cannot be unlocked with this OS account.')
+        }
+      }
+      const previous: StoredSessionIdentity = {
+        name: profile.name,
+        email: profile.email,
+        dsid: profile.dsid,
+        credentialStore: profile.credentialStore,
+      }
+      const target = profile.alternateSession ?? {
+        name: profile.name,
+        email: '',
+        dsid: '',
+        credentialStore: 'unknown' as const,
+      }
+      const before = this.list()
+      const activeId = this.activeId
+      const { defaultEngine, engineVersion, moduleEngines } = settingsStore.getInternal()
+      const previousRouting = { defaultEngine, engineVersion, moduleEngines }
+      if (routing) settingsStore.update(routing)
+      settingsStore.replaceAccounts(
+        before.map((account) =>
+          account.id === id
+            ? {
+                ...account,
+                ...target,
+                credentialStorage: mode,
+                encryptedSessionKey: sealedKey,
+                alternateSession: previous,
+              }
+            : account,
+        ),
+        activeId,
+      )
+      try {
+        await settingsStore.persistNow()
+      } catch (error) {
+        if (routing) settingsStore.update(previousRouting)
+        settingsStore.replaceAccounts(
+          this.list().map((account) => (account.id === id ? profile : account)),
+          this.activeId,
+        )
+        await settingsStore.persistNow().catch(() => {})
+        throw error
+      }
+      this.conflicts.delete(id)
+      this.signedOut.delete(id)
+      this.emit('change')
+    } finally {
+      this.storageChanges.delete(id)
+    }
   }
 
   /**
    * Records the identity a session actually reported.
    *
-   * A generated "Account N" label is replaced by the learned name (falling back
-   * to the e-mail), so a profile is recognisable at a glance without the user
-   * having to name anything; a label the user typed is left alone.
+   * Names come from the session and follow the verified identity. User-written
+   * labels live in remark; keeping an old learned name can mix two identities.
    */
   markIdentity(id: string, identity: { email: string; dsid: string; name: string }): void {
     const email = identity.email.trim()
@@ -317,12 +455,19 @@ export class AccountRegistry extends EventEmitter {
         ...account,
         email,
         dsid,
-        name: AUTO_LABEL.test(account.name.trim()) && learned !== '' ? learned : account.name
+        name: learned || account.name,
       }
     })
     // A verified identity also clears whatever the previous probe complained about.
     this.conflicts.delete(id)
+    this.signedOut.delete(id)
     this.commit(accounts, this.activeId)
+  }
+
+  markSignedOut(id: string): void {
+    this.signedOut.add(id)
+    this.conflicts.delete(id)
+    this.emit('change')
   }
 
   /** Flags (or clears) a session/identity mismatch for the UI. */
@@ -336,7 +481,7 @@ export class AccountRegistry extends EventEmitter {
 
   touch(id: string): void {
     const accounts = this.list().map((account) =>
-      account.id === id ? { ...account, lastUsedAt: Date.now() } : account
+      account.id === id ? { ...account, lastUsedAt: Date.now() } : account,
     )
     settingsStore.replaceAccounts(accounts, this.activeId)
   }
@@ -345,7 +490,7 @@ export class AccountRegistry extends EventEmitter {
     const profile = this.get(id)
     if (!profile) return null
     const accounts = this.list().map((account) =>
-      account.id === id ? { ...account, lastUsedAt: Date.now() } : account
+      account.id === id ? { ...account, lastUsedAt: Date.now() } : account,
     )
     this.commit(accounts, id)
     return this.get(id)
@@ -362,42 +507,76 @@ export class AccountRegistry extends EventEmitter {
   async remove(id: string): Promise<{ removedDir: boolean; path: string | null }> {
     const profile = this.get(id)
     if (!profile) return { removedDir: false, path: null }
-
-    let removedDir = false
+    if (this.storageChanges.has(id) || (this.activeLeases.get(id) ?? 0) > 0) {
+      throw new AccountError(
+        'Wait for this account’s current operation to finish before removing it.',
+        'profile-busy',
+      )
+    }
+    this.storageChanges.add(id)
     try {
-      await rm(accountDir(profile.id), { recursive: true, force: true })
-      removedDir = true
-    } catch {
-      removedDir = false
-    }
-
-    this.conflicts.delete(profile.id)
-    const remaining = this.list().filter((account) => account.id !== id)
-    if (remaining.length > 0) {
-      const activeId = settingsStore.getInternal().activeAccountId === id ? remaining[0]!.id : this.activeId
-      this.commit(remaining, activeId)
-    } else {
-      const replacement: AccountProfile = {
-        id: newAccountId(Date.now(), randomBytes(4).toString('hex')),
-        name: 'Account 1',
-        remark: '',
-        email: '',
-        dsid: '',
-        credentialStore: 'unknown',
-        passphrase: '',
-        createdAt: Date.now(),
-        lastUsedAt: Date.now()
+      // Prepare a replacement before deleting the final profile. A refused OS
+      // encryption request must leave its existing session and key intact.
+      const replacement: AccountProfile | null =
+        !this.list().some(
+          (account) =>
+            account.id !== id &&
+            (!this.isUnused(account) ||
+              (account.credentialStorage ?? 'system') === (profile.credentialStorage ?? 'system')),
+        )
+          ? {
+              id: newAccountId(Date.now(), randomBytes(4).toString('hex')),
+              name: 'Account 1',
+              remark: '',
+              email: '',
+              dsid: '',
+              credentialStore: 'unknown',
+              passphrase: '',
+              credentialStorage: profile.credentialStorage ?? 'system',
+              encryptedSessionKey:
+                profile.credentialStorage === 'encrypted-file'
+                  ? encryptSecret(randomBytes(32).toString('base64url'))
+                  : '',
+              createdAt: Date.now(),
+              lastUsedAt: Date.now(),
+            }
+          : null
+      try {
+        await rm(accountDir(profile.id), { recursive: true, force: true })
+      } catch {
+        throw new AccountError(
+          'Could not remove the account’s session directory. The account has been kept.',
+          'disk',
+        )
       }
-      this.commit([replacement], replacement.id, 2)
+
+      this.conflicts.delete(profile.id)
+      this.signedOut.delete(profile.id)
+      const remaining = this.list().filter((account) => account.id !== id)
+      if (replacement) remaining.push(replacement)
+      if (remaining.length > 0) {
+        const ordered = sortAccounts(remaining)
+        const successor =
+          ordered.find((account) => !this.isUnused(account)) ??
+          ordered.find(
+            (account) => (account.credentialStorage ?? 'system') === (profile.credentialStorage ?? 'system'),
+          ) ?? ordered[0]!
+        const activeId =
+          settingsStore.getInternal().activeAccountId === id ? successor.id : this.activeId
+        this.commit(remaining, activeId, replacement && remaining.length === 1 ? 2 : undefined)
+      }
+      await settingsStore.persistNow()
+      return { removedDir: true, path: accountDir(profile.id) }
+    } finally {
+      this.storageChanges.delete(id)
     }
-    return { removedDir, path: removedDir ? accountDir(profile.id) : null }
   }
 
   /* ---------------- environment ---------------- */
 
   /** Creates the account's state and home directories. */
   async ensureDirs(profile: AccountProfile): Promise<void> {
-    await mkdir(stateDirFor(profile.id), { recursive: true }).catch(() => {})
+    await mkdir(this.stateDir(profile), { recursive: true, mode: 0o700 })
     await mkdir(homeDirFor(profile.id), { recursive: true }).catch(() => {})
   }
 
@@ -409,7 +588,7 @@ export class AccountRegistry extends EventEmitter {
    * would otherwise override both. macOS keeps the real HOME for Keychain.
    */
   envFor(profile: AccountProfile): Record<string, string> {
-    const env: Record<string, string> = { XDG_STATE_HOME: stateDirFor(profile.id) }
+    const env: Record<string, string> = { XDG_STATE_HOME: this.stateDir(profile) }
     if (!settingsStore.getInternal().isolateSessionHome) return env
 
     // macOS must keep the real HOME: Keychain Services resolves the login
@@ -460,17 +639,19 @@ export class AccountRegistry extends EventEmitter {
   }
 
   private async generatePassphraseFor(profile: AccountProfile): Promise<string> {
-
     // A passphrase only exists to unlock ipatool's own encrypted record, so the
     // only case that cannot be recovered is a record already written with a value
     // we no longer have (a different OS user, a rotated master key, a restored
     // settings file). Generating a replacement would leave the account unable to
     // read its own credentials, so it is reported instead.
-    if ((await this.resolveCredentialStore(profile)) === 'file' && (await fileExists(this.keyringRecordPath(profile)))) {
+    if (
+      (await this.resolveCredentialStore(profile)) === 'file' &&
+      (await fileExists(this.keyringRecordPath(profile)))
+    ) {
       throw new AccountError(
         `The saved keychain passphrase for "${accountDisplayName(profile)}" is missing or unreadable. ` +
           'Sign in to this account again to create a new session.',
-        'passphrase-invalid'
+        'passphrase-invalid',
       )
     }
 
@@ -481,7 +662,7 @@ export class AccountRegistry extends EventEmitter {
     if (!current) throw new AccountError('No account is selected', 'profile-required')
     if (current.passphrase !== '') return current.passphrase
     const accounts = this.list().map((account) =>
-      account.id === profile.id ? { ...account, passphrase: generated } : account
+      account.id === profile.id ? { ...account, passphrase: generated } : account,
     )
     settingsStore.replaceAccounts(accounts, this.activeId)
     return generated
@@ -490,12 +671,18 @@ export class AccountRegistry extends EventEmitter {
   /* ---------------- credential store ---------------- */
 
   private stateDir(profile: AccountProfile): string {
-    return stateDirFor(profile.id)
+    return profile.credentialStorage === 'encrypted-file'
+      ? encryptedStateDirFor(profile.id)
+      : stateDirFor(profile.id)
   }
 
   /** Where the `file` backend keeps this account's encrypted record. */
   private keyringRecordPath(profile: AccountProfile): string {
-    return path.join(this.stateDir(profile), XDG_STATE_SUBDIR, 'account')
+    return path.join(
+      this.stateDir(profile),
+      XDG_STATE_SUBDIR,
+      profile.credentialStorage === 'encrypted-file' ? 'account.enc' : 'account',
+    )
   }
 
   /**
@@ -530,6 +717,7 @@ export class AccountRegistry extends EventEmitter {
 
   /** Resolves, persists and returns the effective store for an account. */
   async resolveCredentialStore(profile: AccountProfile): Promise<CredentialStore> {
+    if (profile.credentialStorage === 'encrypted-file') return 'file'
     if (profile.credentialStore !== 'unknown') return profile.credentialStore
     const detected = await this.detectCredentialStore(profile)
     if (detected !== null) {
@@ -540,6 +728,7 @@ export class AccountRegistry extends EventEmitter {
   }
 
   private effectiveStore(profile: AccountProfile): CredentialStore {
+    if (profile.credentialStorage === 'encrypted-file') return 'file'
     return profile.credentialStore === 'unknown' ? this.expectedStore() : profile.credentialStore
   }
 
@@ -577,11 +766,14 @@ export class AccountRegistry extends EventEmitter {
       return false
     }
     await mkdir(accountDir(profile.id), { recursive: true }).catch(() => {})
-    await writeFile(snapshotPathFor(profile.id), sealed, { encoding: 'utf8', mode: 0o600 }).catch(() => {})
+    await writeFile(snapshotPathFor(profile.id), sealed, { encoding: 'utf8', mode: 0o600 }).catch(
+      () => {},
+    )
     return true
   }
 
   async clearSnapshot(profile: AccountProfile): Promise<void> {
+    if (profile.credentialStorage === 'encrypted-file') return
     await rm(snapshotPathFor(profile.id), { force: true }).catch(() => {})
   }
 
@@ -605,6 +797,58 @@ export class AccountRegistry extends EventEmitter {
   }
 
   /* ---------------- leases ---------------- */
+
+  /** Reuse an Apple ID only within the selected storage mode; keep its key and directory. */
+  async withLoginSession<T>(
+    id: string,
+    email: string,
+    operation: (accountId: string) => Promise<T>,
+  ): Promise<T> {
+    return this.withSessionOperation(id, async () => {
+      let release!: () => void
+      const held = new Promise<void>((resolve) => { release = resolve })
+      const previous = this.loginChain
+      this.loginChain = previous.then(() => held)
+      await previous
+      try {
+        const requested = this.get(id)
+        if (!requested) throw new AccountError('That account no longer exists', 'profile-not-found')
+        const storage = requested.credentialStorage ?? 'system'
+        const identity = { email, dsid: '' }
+        const matches = sortAccounts(this.list()).filter(
+          (account) =>
+            (account.credentialStorage ?? 'system') === storage &&
+            sameIdentity(profileIdentity(account), identity),
+        )
+        const target = matches.find((account) => account.id === id) ?? matches[0] ?? requested
+        if (target.id === id) return await operation(id)
+        return await this.withSessionOperation(target.id, () => operation(target.id))
+      } finally {
+        release()
+      }
+    })
+  }
+
+  /** Keep storage pinned through identity bookkeeping after a command exits. */
+  async withSessionOperation<T>(id: string, operation: () => Promise<T>): Promise<T> {
+    const finish = this.pinStorage(id)
+    try {
+      return await operation()
+    } finally {
+      finish()
+    }
+  }
+
+  private pinStorage(id: string): () => void {
+    if (this.storageChanges.has(id))
+      throw new Error('Credential storage is being changed. Try again after it finishes.')
+    this.activeLeases.set(id, (this.activeLeases.get(id) ?? 0) + 1)
+    return () => {
+      const count = (this.activeLeases.get(id) ?? 1) - 1
+      if (count > 0) this.activeLeases.set(id, count)
+      else this.activeLeases.delete(id)
+    }
+  }
 
   /** FIFO lock; resolves with the function that must be called to release it. */
   private lockSlot(): Promise<() => void> {
@@ -634,12 +878,15 @@ export class AccountRegistry extends EventEmitter {
    * `secret-tool store` overwrites, so a crash mid-switch cannot leave the user
    * with no record at all.
    */
-  private async ensureSlot(profile: AccountProfile, options?: { forLogin?: boolean }): Promise<void> {
+  private async ensureSlot(
+    profile: AccountProfile,
+    options?: { forLogin?: boolean },
+  ): Promise<void> {
     const bridge = await slotBridge()
     if (!bridge.available) {
       throw new AccountError(
         `This system stores ipatool credentials in one shared slot and the app cannot manage it: ${bridge.detail}`,
-        'session-mismatch'
+        'session-mismatch',
       )
     }
 
@@ -648,7 +895,12 @@ export class AccountRegistry extends EventEmitter {
     if (current && sameIdentity(identityOf(current), profileIdentity(profile))) return
 
     if (current && raw !== null) {
-      const occupant = slotOwner(current, this.list())
+      // An encrypted-file profile can describe the same Apple ID, but its
+      // dormant system snapshot is a different session and must stay intact.
+      const occupant = slotOwner(
+        current,
+        this.list().filter((account) => account.credentialStorage !== 'encrypted-file'),
+      )
       if (occupant && occupant.id !== profile.id) await this.saveSnapshot(occupant, raw)
     }
 
@@ -660,13 +912,16 @@ export class AccountRegistry extends EventEmitter {
       if (options?.forLogin) return
       throw new AccountError(
         `"${accountDisplayName(profile)}" has no restorable session. Sign in to it once to enable switching.`,
-        'session-mismatch'
+        'session-mismatch',
       )
     }
 
     const written = await writeSlot(saved)
     if (!written.ok) {
-      throw new AccountError(`Could not restore the saved credentials: ${written.detail}`, 'session-mismatch')
+      throw new AccountError(
+        `Could not restore the saved credentials: ${written.detail}`,
+        'session-mismatch',
+      )
     }
   }
 
@@ -679,13 +934,77 @@ export class AccountRegistry extends EventEmitter {
    * are per-directory (Windows, Linux) there is no lock and the download pool
    * keeps its full parallelism.
    */
-  async acquire(id?: string, options?: { touch?: boolean; forLogin?: boolean }): Promise<AccountLease> {
+  async acquire(
+    id?: string,
+    options?: { touch?: boolean; forLogin?: boolean },
+  ): Promise<AccountLease> {
+    const target = id ?? this.activeId
+    const finish = this.pinStorage(target)
+    try {
+      const lease = await this.acquireSession(target, options)
+      const release = lease.release
+      let released = false
+      lease.release = () => {
+        if (released) return
+        released = true
+        lease.passphrase = ''
+        release()
+        finish()
+      }
+      return lease
+    } catch (error) {
+      finish()
+      throw error
+    }
+  }
+
+  private async acquireSession(
+    id?: string,
+    options?: { touch?: boolean; forLogin?: boolean },
+  ): Promise<AccountLease> {
     const profile = id ? this.get(id) : this.active()
     if (!profile) {
       throw new AccountError('No account is selected', 'profile-required')
     }
 
     await this.ensureDirs(profile)
+    if (profile.credentialStorage === 'encrypted-file') {
+      // Serialize one account's complete invocation to avoid lost cookie updates.
+      const previous = this.sessionChains.get(profile.id) ?? Promise.resolve()
+      let unlock!: () => void
+      const current = new Promise<void>((resolve) => {
+        unlock = resolve
+      })
+      const chain = previous.then(() => current)
+      this.sessionChains.set(profile.id, chain)
+      await previous
+      const release = (): void => {
+        unlock()
+        if (this.sessionChains.get(profile.id) === chain) this.sessionChains.delete(profile.id)
+      }
+      try {
+        if (!encryptionAvailable())
+          throw new Error(
+            'Secure OS encryption is unavailable; refusing to open the encrypted session.',
+          )
+        const passphrase = decryptSecret(profile.encryptedSessionKey ?? '')
+        if (!/^[A-Za-z0-9_-]{43}$/.test(passphrase))
+          throw new Error(
+            'The encrypted session key is missing or cannot be unlocked. Restore the matching settings backup.',
+          )
+        if (options?.touch !== false) this.touch(profile.id)
+        return {
+          account: profile,
+          env: this.envFor(profile),
+          passphrase,
+          encryptedSession: true,
+          release,
+        }
+      } catch (error) {
+        release()
+        throw error
+      }
+    }
     // The store is resolved before the passphrase: whether a passphrase is even
     // needed depends on it, and resolving it once keeps the persisted value and
     // the decision in step.

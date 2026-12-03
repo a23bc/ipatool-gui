@@ -29,7 +29,7 @@ export function EngineSetup(): ReactNode {
   const detectEngine = useAppStore((state) => state.detectEngine)
   const updateSettings = useAppStore((state) => state.updateSettings)
   const appInfo = useAppStore((state) => state.appInfo)
-  const setView = useUiStore((state) => state.setView)
+  const openSettings = useUiStore((state) => state.openSettings)
   const dismissSetup = useUiStore((state) => state.dismissSetup)
   const toast = useUiStore((state) => state.toast)
 
@@ -70,7 +70,7 @@ export function EngineSetup(): ReactNode {
         }
       ])
       if (!picked) return
-      await updateSettings({ ipatoolPath: picked, autoInstallEngine: false })
+      await updateSettings({ ipatoolPath: picked, defaultEngine: '', autoInstallEngine: false })
       const status = await detectEngine(true)
       if (engineReady(status)) {
         setDismissed(true)
@@ -97,7 +97,7 @@ export function EngineSetup(): ReactNode {
         if (downloading) return
         setDismissed(true)
         dismissSetup()
-        setView('settings')
+        openSettings('engine')
       }}
       width={520}
       footer={
@@ -109,7 +109,7 @@ export function EngineSetup(): ReactNode {
               onClick={() => {
                 setDismissed(true)
                 dismissSetup()
-                setView('settings')
+                openSettings('engine')
               }}
             >
               {t('engine.setup.manual')}

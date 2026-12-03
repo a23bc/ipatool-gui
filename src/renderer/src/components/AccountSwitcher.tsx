@@ -39,6 +39,12 @@ function AccountRow({ view, onPick }: { view: AccountView; onPick: (id: string) 
         <span className="mono block truncate text-[11px] faint">
           {view.signedIn ? view.email : t('accounts.row.noSession')}
         </span>
+        <span className="block truncate text-[11px] faint">
+          {view.credentialStorage === 'encrypted-file' ? t('accounts.store.encrypted')
+            : view.credentialStore === 'os' ? t('accounts.store.os')
+              : view.credentialStore === 'file' ? t('accounts.store.file') : t('accounts.store.system')}
+          {view.remark ? ' · ' + view.remark : ''}
+        </span>
       </span>
       <span className="flex h-[13px] w-[13px] shrink-0 items-center justify-center" aria-hidden="true">
         {view.active ? <Icon name="check" size={13} /> : null}

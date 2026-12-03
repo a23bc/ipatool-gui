@@ -21,7 +21,7 @@ function EnginePill(): ReactNode {
   const engine = useAppStore((state) => state.engine)
   const engineUpdate = useAppStore((state) => state.engineUpdate)
   const t = useAppStore((state) => state.t)
-  const setView = useUiStore((state) => state.setView)
+  const openSettings = useUiStore((state) => state.openSettings)
 
   let label: string
   let tone: 'ok' | 'warn' | 'bad'
@@ -56,7 +56,7 @@ function EnginePill(): ReactNode {
   return (
     <button
       type="button"
-      onClick={() => setView('settings')}
+      onClick={() => openSettings('engine')}
       className="no-drag flex h-[26px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-semibold transition-transform active:scale-[0.97]"
       style={{ background: colors.bg, color: colors.fg }}
       title={
@@ -214,19 +214,22 @@ export const StatusBar = memo(function StatusBar(): ReactNode {
   const appUpdate = useAppStore((state) => state.appUpdate)
   const stats = useQueueStore((state) => state.stats)
   const setPaletteOpen = useUiStore((state) => state.setPaletteOpen)
-  const padding = useChromePadding()
 
   const activeView = accounts.accounts.find((view) => view.id === accounts.activeId)
   const accountLabel = account ? account.email : t('auth.signedOut')
+  const engineLabel = `${t('statusbar.engine')}: ${engine.version ?? t(`engine.state.${engine.state}`)}`
 
   return (
     <footer
-      className="flex h-[var(--statusbar-h)] shrink-0 items-center gap-3 border-t px-3 text-[11px]"
-      style={{ borderColor: 'var(--border)', background: 'var(--bg-elev)', color: 'var(--text-faint)', paddingLeft: Math.max(padding.left, 12) }}
+      className="flex h-[var(--statusbar-h)] min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t px-3 text-[11px]"
+      style={{ borderColor: 'var(--border)', background: 'var(--bg-elev)', color: 'var(--text-faint)' }}
     >
-      <span className="flex items-center gap-1.5 truncate" title={engine.path ?? undefined}>
+      <span
+        className="flex min-w-0 max-w-[280px] items-center gap-1.5"
+        title={[engineLabel, engine.path].filter(Boolean).join('\n')}
+      >
         <span
-          className="h-1.5 w-1.5 rounded-full"
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
           style={{
             background: engineReady(engine)
               ? 'var(--success)'
@@ -235,23 +238,23 @@ export const StatusBar = memo(function StatusBar(): ReactNode {
                 : 'var(--warn)'
           }}
         />
-        {t('statusbar.engine')}: {engine.version ?? t(`engine.state.${engine.state}`)}
+        <span className="min-w-0 truncate">{engineLabel}</span>
       </span>
 
       <span
-        className="flex min-w-0 items-center gap-1.5 truncate"
+        className="flex min-w-0 max-w-[260px] items-center gap-1.5"
         title={activeView?.conflict ? t(`accounts.conflict.${activeView.conflict}`) : accountLabel}
       >
         {activeView?.conflict ? (
           <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: 'var(--danger)' }} />
         ) : null}
-        {t('statusbar.account')}: {accountLabel}
+        <span className="min-w-0 truncate">{t('statusbar.account')}: {accountLabel}</span>
         {accounts.accounts.length > 1 ? (
-          <span className="faint"> · {t('accounts.count', { n: accounts.accounts.length })}</span>
+          <span className="shrink-0 whitespace-nowrap faint"> · {t('accounts.count', { n: accounts.accounts.length })}</span>
         ) : null}
       </span>
 
-      <span className="truncate">
+      <span className="shrink-0 whitespace-nowrap">
         {t('statusbar.queue')}: {stats.running > 0 ? t('statusbar.active', { n: stats.running }) : t('statusbar.idle')}
         {stats.queued > 0 ? ` · ${stats.queued} ⏳` : ''}
         {stats.error > 0 ? ` · ${stats.error} ✕` : ''}
@@ -259,7 +262,7 @@ export const StatusBar = memo(function StatusBar(): ReactNode {
 
       <button
         type="button"
-        className="no-drag ml-auto flex items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-[var(--row-hover)]"
+        className="no-drag ml-auto flex shrink-0 items-center gap-1.5 rounded px-1 py-0.5 transition-colors hover:bg-[var(--row-hover)]"
         onClick={() => setPaletteOpen(true)}
       >
         <span className="kbd">Ctrl</span>

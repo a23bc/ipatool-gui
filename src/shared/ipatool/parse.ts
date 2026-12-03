@@ -347,6 +347,6 @@ export function parseSha256Sum(text: string): { hash: string; file: string } | n
 
 /** Parses `ipatool version 2.6.0` / bare `2.6.0` output of `ipatool --version`. */
 export function parseVersion(text: string): string | null {
-  const match = text.match(/(\d+\.\d+\.\d+[-\w.]*)/)
+  const match = text.match(/(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)/)
   return match?.[1] ?? null
 }

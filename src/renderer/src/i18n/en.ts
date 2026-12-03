@@ -72,7 +72,7 @@ export const en = {
   'nav.section.library': 'Library',
   'nav.section.tools': 'Tools',
 
-  'statusbar.engine': 'Engine',
+  'statusbar.engine': 'Default engine',
   'statusbar.account': 'Account',
   'statusbar.queue': 'Queue',
   'statusbar.ready': 'Ready',
@@ -113,7 +113,7 @@ export const en = {
   'auth.signOut': 'Sign out',
   'auth.title': 'Sign in to the App Store',
   'auth.subtitle':
-    'Credentials go straight to ipatool, which stores them in your OS keyring. This app never saves your password.',
+    'Credentials go directly to ipatool. Your session uses the storage selected below.',
   'auth.subtitleNew':
     'Signing in to "{name}". Each account keeps its own session, so switching later does not sign the other one out.',
   'auth.email': 'Apple ID (e-mail or phone)',
@@ -130,6 +130,13 @@ export const en = {
   'auth.2fa.resend': 'Start over',
   'auth.success': 'Signed in as {email}',
   'auth.slow': 'The first sign-in can take a minute while Apple issues a session.',
+  'auth.storage': 'Credential storage for this account',
+  'auth.storage.switching': 'Switching storage. Sign in when this finishes…',
+  'auth.storage.macNote':
+    'This account uses macOS Keychain, which may repeatedly request your Mac login password. Independent encrypted storage requires a compatible engine.',
+  'auth.storage.systemNote': 'Uses the engine’s original credential storage.',
+  'auth.storage.encryptedNote':
+    'Sessions use independent encrypted files. New accounts inherit this choice. The GUI may still request OS authorization to protect the key.',
   'auth.revoke.title': 'Sign out?',
   'auth.revoke.body':
     'This revokes the stored App Store credentials on this machine. You will need to sign in again to search or download.',
@@ -163,10 +170,14 @@ export const en = {
   'accounts.remove': 'Remove',
   'accounts.remove.title': 'Remove this account?',
   'accounts.remove.body':
-    'The session directory, saved credentials and download history for "{name}" are deleted from this machine. The Apple ID itself is untouched.',
+    'Unfinished downloads for "{name}" will be canceled, and its local session directory, saved credentials and download records will be removed. Downloaded and partial files are kept. Other accounts and the Apple ID itself are unaffected.',
   'accounts.remove.confirm': 'Remove account',
   'accounts.remove.done': 'Account removed',
-  'accounts.remove.disabled': 'Switch away from this account before removing it.',
+  'accounts.remove.failed': 'Could not remove the account',
+  'accounts.remove.diskError':
+    'The session directory could not be deleted, so the account has been kept. Check permissions on the local app data directory and retry.',
+  'accounts.remove.last': 'You will be signed out and can sign in with any Apple ID. Your credential storage choice is kept.',
+  'auth.existingSession': 'A session for {email} already uses this storage mode. Signing in updates that session without adding a duplicate.',
   'accounts.row.noSession': 'No session - sign in',
   'accounts.badge.active': 'Active',
   'accounts.badge.noSession': 'No session',
@@ -176,7 +187,13 @@ export const en = {
   'accounts.conflict.unreadable-slot':
     'The saved credentials could not be read back, so switching back to this account will ask for the password again.',
   'accounts.store.file': 'Own credentials',
+  'accounts.store.encrypted': 'Encrypted files',
+  'accounts.store.system': 'Original storage',
   'accounts.store.os': 'Shared keychain',
+  'accounts.duplicateSessions':
+    'This list contains multiple local sessions for the same Apple ID. Use their storage modes and notes to tell them apart. Verify that another session works before removing one.',
+  'accounts.slot.mixed':
+    'Sessions with different storage modes are retained: encrypted sessions use their own files; shared-keychain sessions use the system keychain. Each operation uses the selected session’s storage mode.',
   'accounts.slot.perAccount':
     'Each account keeps its own encrypted credentials, so signing in to one never affects the others.',
   'accounts.slot.sharedManaged':
@@ -236,7 +253,8 @@ export const en = {
   'versions.resolved': 'Version names resolved',
   'versions.explain':
     'ipatool lists versions as opaque external identifiers. Resolving calls get-version-metadata for each one to show the human version and release date; this is rate-limited and cached.',
-  'versions.lazyHint': 'Resolving on demand: {done}/{total} resolved. Scroll to resolve more; closing stops it.',
+  'versions.lazyHint':
+    'Resolving on demand: {done}/{total} resolved. Scroll to resolve more; closing stops it.',
   'versions.downloadThis': 'Download this version',
   'versions.select': 'Select version to download',
   'versions.useLatest': 'Latest version',
@@ -260,8 +278,8 @@ export const en = {
   'purchases.purchasedOn': 'Purchased {date}',
   'purchases.paidCount': '{n} paid',
 
-
-  'auth.rememberPassword': 'Remember the password (encrypted on this machine) so switching back to this account is one click',
+  'auth.rememberPassword':
+    'Remember the password (encrypted on this machine) so switching back to this account is one click',
 
   /* ---------------- downloads ---------------- */
   'downloads.title': 'Downloads',
@@ -269,7 +287,43 @@ export const en = {
   'downloads.empty.body':
     'Add apps from Search or Purchases. Downloads run through the queue with a configurable level of parallelism.',
   'downloads.concurrency': 'Parallel',
-  'downloads.clearFinished': 'Clear finished',
+  'downloads.clearFinished': 'Clear finished records',
+  'downloads.clearHint': 'Remove completed and cancelled records. Downloaded files are kept.',
+  'downloads.retryFailed': 'Retry failed',
+  'downloads.batchScope':
+    'Bulk actions apply to the entire queue, regardless of the current filter.',
+  'downloads.bulkFailed': 'Could not update {n} tasks. Please try again.',
+  'downloads.total': '{n} tasks',
+  'downloads.destination': 'Save to',
+  'downloads.filterLabel': 'Filter downloads by status',
+  'downloads.filter.all': 'All',
+  'downloads.filter.active': 'Active',
+  'downloads.filter.paused': 'Paused',
+  'downloads.filter.error': 'Failed',
+  'downloads.filter.done': 'Completed',
+  'downloads.filter.canceled': 'Cancelled',
+  'downloads.filteredEmpty': 'No tasks with this status',
+  'downloads.filteredEmptyHint': 'Tasks with other statuses are still in the queue.',
+  'downloads.showAll': 'Show all tasks',
+  'downloads.sizeUnknown': 'Size unknown',
+  'downloads.fileUnavailable': 'File path not recorded',
+  'downloads.details': 'Task details',
+  'downloads.detail.bundle': 'Bundle ID',
+  'downloads.detail.version': 'App version',
+  'downloads.detail.account': 'Download account',
+  'downloads.detail.destination': 'File location',
+  'downloads.detail.size': 'File size',
+  'downloads.detail.added': 'Added',
+  'downloads.detail.attempts': 'Attempts',
+  'downloads.detail.error': 'Original error',
+  'downloads.accountUnknown': 'Original account unavailable / legacy record',
+  'downloads.copyError': 'Copy error',
+  'downloads.restart': 'Restart from zero…',
+  'downloads.removeHint': 'Remove the queue record; keep downloaded and partial files',
+  'downloads.cancelHint': 'Cancel the download; keep partial files for a retry',
+  'downloads.status.queued': 'Waiting for a download slot. You can pause or cancel.',
+  'downloads.status.waiting': 'Preparing download…',
+  'downloads.status.canceled': 'Cancelled. Retry to resume; partial files are kept.',
   'downloads.pauseAll': 'Pause all',
   'downloads.resumeAll': 'Resume all',
   'downloads.import': 'Import list…',
@@ -293,6 +347,7 @@ export const en = {
   'downloads.action.moveUp': 'Move up',
   'downloads.action.moveDown': 'Move down',
   'downloads.progress.of': 'of {total}',
+  'downloads.progress.label': 'Download progress',
   'downloads.progress.remaining': '{eta} left',
   'downloads.progress.done': 'Complete',
   'downloads.resumeHint': 'Paused downloads keep their partial file and resume where they stopped.',
@@ -302,6 +357,8 @@ export const en = {
   'downloads.deletePartial.body':
     'The next attempt will start from zero bytes. Use this when Apple rejects the resume range (HTTP 416) after a long pause.',
   'downloads.deletePartial.confirm': 'Discard and restart',
+  'downloads.deletePartial.failed':
+    'No partial file was found, or it could not be deleted. Try a normal retry first.',
   'downloads.summary': '{done} done · {active} active · {queued} queued',
 
   /* ---------------- activity ---------------- */
@@ -338,6 +395,39 @@ export const en = {
 
   /* ---------------- settings ---------------- */
   'settings.title': 'Settings',
+  'settings.subtitle': 'App preferences, organised by task.',
+  'settings.autosave': 'Changes save automatically',
+  'settings.categories': 'Settings categories',
+  'settings.saveFailed': 'Could not save this setting',
+  'settings.section.general': 'General',
+  'settings.description.general': 'Appearance, language and defaults for browsing the App Store.',
+  'settings.description.downloads': 'Choose where files go and how the download queue behaves.',
+  'settings.description.engine':
+    'Manage ipatool, updates and optional versions for individual modules.',
+  'settings.description.account': 'Manage signed-in accounts and how their credentials are stored.',
+  'settings.description.advanced':
+    'Logs, local data and maintenance. Most users can keep the defaults.',
+  'settings.description.about': 'App version, update checks and project information.',
+  'settings.group.browsing': 'Browsing defaults',
+  'settings.group.artwork': 'App artwork',
+  'settings.group.storage': 'Storage & parallel downloads',
+  'settings.group.queue': 'Queue & notifications',
+  'settings.group.licences': 'App licences',
+  'settings.group.engineManagement': 'Engine & versions',
+  'settings.group.credentials': 'Credentials & sessions',
+  'settings.group.logs': 'Logging',
+  'settings.group.data': 'Local data',
+  'settings.group.maintenance': 'Maintenance',
+  'settings.artwork.cacheHelp': 'Removes cached icons. They are fetched again when needed.',
+  'settings.engine.customTitle': 'Custom binary & download mirror',
+  'settings.engine.customHelp':
+    'Advanced options for using your own ipatool or changing the download source.',
+  'settings.engine.releasesFailed':
+    'Could not load releases. Check your connection or mirror, then try again.',
+  'settings.advanced.dataHelp':
+    'Open the folder containing preferences, engine caches and account state.',
+  'settings.advanced.resetHelp':
+    'Restore app preferences. Accounts, sessions and keyring settings are preserved.',
   'settings.section.engine': 'ipatool engine',
   'settings.section.account': 'Account',
   'settings.section.downloads': 'Downloads',
@@ -346,9 +436,36 @@ export const en = {
   'settings.section.about': 'About',
 
   'settings.engine.status': 'Status',
-  'settings.engine.installHelp': 'Downloads the selected version from GitHub releases and verifies its SHA-256 checksum.',
+  'settings.engine.installHelp':
+    'Downloads and verifies the selected GitHub release, then makes it the default engine. Module overrides stay unchanged.',
   'settings.engine.path': 'Binary location',
-  'settings.engine.pathHelp': 'Leave empty to detect automatically.',
+  'settings.engine.pathHelp':
+    'Used when the default engine is Auto-detect / custom path. Leave empty to detect automatically.',
+  'settings.routing.title': 'Engine versions by module',
+  'settings.routing.expandHelp':
+    'Choose upstream releases or separate build channels for each module.',
+  'settings.routing.default': 'Default engine (sign-in / accounts)',
+  'settings.routing.defaultHelp':
+    'Saved immediately for the next task. Each module can override this version.',
+  'settings.routing.system': 'Auto-detect / custom path',
+  'settings.routing.inherit': 'Follow default engine',
+  'settings.routing.restoreDefaults': 'Restore module defaults',
+  'settings.routing.restoreHelp':
+    'Set every module to follow the default engine. The default engine itself stays unchanged.',
+  'settings.routing.restored': 'All modules now follow the default engine',
+  'settings.routing.nightly': 'Nightly (upstream main, no patches)',
+  'settings.routing.search': 'Search',
+  'settings.routing.purchases': 'Purchased apps',
+  'settings.routing.versions': 'Version history / metadata',
+  'settings.routing.download': 'Downloads / licences',
+  'settings.routing.prepare': 'Install selected version',
+  'settings.routing.refreshNightly': 'Get latest Nightly',
+  'settings.routing.preparing': 'Preparing…',
+  'settings.routing.onDemand': 'Not installed. Downloads automatically on first use.',
+  'settings.routing.manual':
+    'Not installed. Install this version first (automatic installation is off).',
+  'settings.routing.help':
+    'Original releases come from upstream. Three channels are built by a23bc/ipatool-nightly: Nightly has no patches; Nightly Patch uses main; Stable Patch uses an upstream release. Only the two Patch channels support independent encryption. Channels are stored separately and update on request. Changing engines does not isolate accounts.',
   'settings.engine.detected': 'Detected: {path} ({source})',
   'settings.engine.notDetected': 'No ipatool binary detected',
   'settings.engine.source.settings': 'from Settings',
@@ -357,14 +474,17 @@ export const en = {
   'settings.engine.source.managed': 'managed by this app',
   'settings.engine.redetect': 'Re-detect',
   'settings.engine.autoInstall': 'Download automatically when missing',
-  'settings.engine.autoInstallHelp': 'Fetches from majd/ipatool releases and verifies the SHA-256 sidecar.',
+  'settings.engine.autoInstallHelp':
+    'Download from the selected channel repository and verify SHA-256 and build provenance.',
   'settings.engine.autoCheck': 'Check for ipatool updates on launch',
-  'settings.engine.autoCheckHelp': 'Looks for a newer ipatool release and shows a notification; it never installs without your confirmation.',
+  'settings.engine.autoCheckHelp':
+    'Looks for a newer ipatool release and shows a notification; it never installs without your confirmation.',
   'settings.engine.version': 'Version to install',
   'settings.engine.versionLatest': 'Latest release',
   'settings.engine.releasesLoading': 'Loading releases…',
   'settings.engine.uninstall': 'Remove managed copy',
-  'settings.engine.uninstallHelp': 'Only deletes the copy this app downloaded.',
+  'settings.engine.uninstallHelp':
+    'Only removes the legacy managed binary. Module caches stay available for other modules and running tasks.',
   'settings.engine.updateTo': 'ipatool {version} is available',
   'settings.engine.updateNow': 'Update to {version}',
   'settings.engine.updateHelp': 'Replaces the managed copy; a system-wide ipatool is left alone.',
@@ -375,15 +495,58 @@ export const en = {
   'settings.engine.info': 'Paths',
 
   'settings.account.passphrase': 'Keyring passphrase',
+  'settings.account.storage': 'Credential storage for this account',
+  'settings.account.storageHelp':
+    'Switches this account’s storage. New accounts inherit the current account’s choice. Each mode has a separate session; sign in once when first switching. The previous session stays available for rollback. Finish this account’s tasks before switching.',
+  'settings.account.storage.system': 'Original (ipatool selects the backend)',
+  'settings.account.storage.encrypted-file':
+    'Independent encrypted storage (Patch engine required)',
+  'settings.account.storageEncryptedNote':
+    'Credentials (including the Apple password) and cookies are encrypted per account; OS secure storage protects the key. Requires Stable Patch / Nightly Patch, not ordinary Nightly. Incompatible module engines are blocked. Initial authorization, locked keychains or signing changes may still prompt. Recovery needs matching key settings and encrypted files; a lost key cannot decrypt them.',
+  'encryption.title': 'Enable independent encryption',
+  'encryption.intro':
+    'This requires our own ipatool build with the encrypted-session patch. Ordinary upstream releases and ordinary Nightly do not support it. Review the differences before downloading and switching.',
+  'encryption.benefits': 'Benefits',
+  'encryption.benefit.prompts':
+    'ipatool reads encrypted files directly, reducing repeated permission prompts for the shared Keychain item, particularly on macOS.',
+  'encryption.benefit.isolation':
+    'Each account has separate credentials and cookies, encrypted with AES-256-GCM. The account key travels through a one-shot input pipe.',
+  'encryption.limits': 'Tradeoffs and limits',
+  'encryption.limit.trust':
+    'This is our maintained patch and unofficial engine; you trust this repository and its maintenance. macOS engines are ad-hoc signed without Developer ID signing or notarization. CI does not test real Apple login or downloads.',
+  'encryption.limit.system':
+    'The GUI still protects keys with OS secure storage. Initial authorization, locked keychains or signing changes can trigger system password prompts; this does not guarantee zero prompts.',
+  'encryption.limit.recovery':
+    'Encrypted records include the Apple password. Recovery needs encrypted files, settings containing the matching key and access to OS protection. Generating a new key cannot recover files after the original is lost.',
+  'encryption.limit.session':
+    'This is a separate session and usually needs an initial sign-in. The original session remains available for rollback. Every module needs a compatible engine; operations for one account run sequentially. New accounts inherit this storage choice.',
+  'encryption.engine': 'Engine for independent encryption',
+  'encryption.current': 'Use currently installed compatible engines',
+  'encryption.currentHelp':
+    'Keep current routing. Check the default and every module before enabling; stop if any engine is incompatible.',
+  'encryption.stableHelp':
+    'Recommended: the latest upstream release plus the patch. The baseline is stable; our patch can still introduce bugs.',
+  'encryption.nightlyHelp':
+    'Upstream main plus the same patch offers unreleased fixes and possible regressions. Published separately from ordinary, unpatched Nightly.',
+  'encryption.routing':
+    'Download the chosen Patch (reuse it if installed), make it the global default, and reset all modules to inherit it. This affects future tasks for all accounts. Download or verification failures keep the original storage and engine selections.',
+  'encryption.keepRouting':
+    'Only change this account’s storage. Keep the current engine and all module version selections.',
+  'encryption.download': 'Download Patch and enable',
+  'encryption.enable': 'Check engines and enable',
+  'encryption.preparing': 'Preparing engine and encrypted storage…',
+  'settings.account.storageChanged':
+    'Credential storage switched; sign in once if no session exists yet',
   'settings.account.passphraseHelp':
-    'ipatool encrypts your Apple credentials in a keyring file. On Windows (and Linux without a secret service) it needs a passphrase. "Managed" generates one per account and stores it in your OS keychain, so you never have to think about it.',
+    'Only unlocks ipatool’s file backend. Windows and this app’s isolated Linux sessions use files; macOS normally uses system Keychain, whose authorization cannot be replaced by this passphrase. Managed mode generates a separate account passphrase protected by secure OS storage.',
   'settings.account.passphraseMode.auto': 'Managed (recommended)',
   'settings.account.passphraseMode.manual': 'Use my own passphrase',
   'settings.account.passphraseMode.none': 'Do not pass one (use the OS keyring)',
   'settings.account.passphraseValue': 'Passphrase',
   'settings.account.passphraseWarning':
     'If you already use ipatool in a terminal, use the same passphrase here or the stored credentials cannot be decrypted.',
-  'settings.accounts.help': 'Each account gets its own session directory, so signing in to one never signs the others out.',
+  'settings.accounts.help':
+    'Each account gets its own session directory, so signing in to one never signs the others out.',
   'settings.account.isolateHome': 'Isolate each account\u2019s home directory (recommended)',
   'settings.account.isolateHomeHelp':
     'ipatool prefers ~/.ipatool whenever it exists, which would make every account share one session. Running it with a per-account home directory removes that fallback. Turn this off only if it interferes with a future ipatool build - the app then moves ~/.ipatool aside instead.',
@@ -392,7 +555,8 @@ export const en = {
   'settings.account.verbose': 'Verbose ipatool logs',
 
   'settings.downloads.dir': 'Download folder',
-  'settings.downloads.dirHelp': 'ipatool names files <bundleID>_<appID>_<version>.ipa inside this folder.',
+  'settings.downloads.dirHelp':
+    'ipatool names files <bundleID>_<appID>_<version>.ipa inside this folder.',
   'settings.downloads.concurrency': 'Parallel downloads',
   'settings.downloads.concurrencyHelp':
     'Each download is a separate ipatool process. Higher values use more bandwidth and may trip Apple rate limits.',
@@ -423,7 +587,8 @@ export const en = {
   'settings.advanced.openSettingsFile': 'Open settings file',
   'settings.advanced.openUserData': 'Open data folder',
   'settings.advanced.reset': 'Reset all settings',
-  'settings.advanced.resetConfirm': 'Reset preferences to their defaults? Accounts, sessions and keyring settings will be preserved.',
+  'settings.advanced.resetConfirm':
+    'Reset preferences to their defaults? Accounts, sessions and keyring settings will be preserved.',
 
   'settings.about.version': 'App version',
   'settings.about.electron': 'Electron',
@@ -484,7 +649,8 @@ export const en = {
   'toast.engineFailed': 'Could not set up ipatool',
   'toast.engineAlready': 'ipatool {version} is already installed - skipped download',
   'engine.reinstall.title': 'ipatool is already installed',
-  'engine.reinstall.body': 'ipatool {version} is already on this machine. Download and install it again?',
+  'engine.reinstall.body':
+    'ipatool {version} is already on this machine. Download and install it again?',
   'engine.reinstall.ok': 'Download again',
   'engine.updateAvailable': 'ipatool {version} is available',
   'toast.signedOut': 'Signed out',
@@ -511,7 +677,8 @@ export const en = {
   'errors.not-signed-in': 'Not signed in',
   'errors.not-signed-in.hint': 'Sign in to the App Store from the account menu.',
   'errors.bad-credentials': 'Apple rejected the e-mail or password',
-  'errors.bad-credentials.hint': 'Check for typos, and make sure the Apple ID is enabled for the App Store.',
+  'errors.bad-credentials.hint':
+    'Check for typos, and make sure the Apple ID is enabled for the App Store.',
   'errors.account-locked': 'This Apple ID is locked or disabled',
   'errors.account-locked.hint': 'Unlock it at iforgot.apple.com, then try again.',
   'errors.license-required': 'A licence is required first',
@@ -545,12 +712,16 @@ export const en = {
   'errors.disk.hint': 'Check free space and write permission on the download folder.',
   'errors.engine-missing': 'The ipatool binary disappeared',
   'errors.engine-missing.hint': 'Re-detect or reinstall it in Settings → ipatool engine.',
-  'errors.session-mismatch': 'This profile\'s stored session no longer matches its account',
-  'errors.session-mismatch.hint': 'Switch to the profile and sign in again; the previous session belongs to another Apple ID.',
+  'errors.session-mismatch': "This profile's stored session no longer matches its account",
+  'errors.session-mismatch.hint':
+    'Switch to the profile and sign in again; the previous session belongs to another Apple ID.',
   'errors.profile-required': 'No account was specified for this operation',
   'errors.profile-required.hint': 'Switch to an account first, then retry.',
   'errors.profile-not-found': 'This item belongs to an account that no longer exists',
   'errors.profile-not-found.hint': 'Remove it and re-queue under your current account.',
+  'errors.profile-busy':
+    'This account still has an operation finishing, or its credential storage is being changed',
+  'errors.profile-busy.hint': 'The account has been kept. Wait a moment and try again.',
   'errors.canceled': 'Cancelled',
   'errors.canceled.hint': 'The operation was stopped before it finished.',
   'errors.unknown': 'ipatool reported an error',
@@ -559,7 +730,8 @@ export const en = {
   'engine.errors.not-found': 'ipatool was not found',
   'engine.errors.not-found.hint': 'Install it, or point Settings at an existing binary.',
   'engine.errors.download-failed': 'The release download failed',
-  'engine.errors.download-failed.hint': 'Check your connection, or set a GitHub mirror in Settings.',
+  'engine.errors.download-failed.hint':
+    'Check your connection, or set a GitHub mirror in Settings.',
   'engine.errors.checksum-mismatch': 'Checksum mismatch - the download was rejected',
   'engine.errors.checksum-mismatch.hint':
     'A proxy or mirror may have altered the file. Clear the mirror setting and try again.',
@@ -571,7 +743,10 @@ export const en = {
   'engine.errors.not-executable': 'The binary is not executable',
   'engine.errors.not-executable.hint': 'On macOS/Linux run: chmod +x <path>.',
   'engine.errors.network': 'Could not reach GitHub',
-  'engine.errors.network.hint': 'Check your connection or set a GitHub mirror in Settings.'
+  'engine.errors.network.hint': 'Check your connection or set a GitHub mirror in Settings.',
+  'settings.routing.nightly-patch': 'Nightly Patch (main + patch)',
+  'settings.routing.stable-patch': 'Stable Patch (release + patch, recommended)',
+  'settings.routing.refreshChannel': 'Get latest channel build',
 }
 
 export type Key = keyof typeof en
