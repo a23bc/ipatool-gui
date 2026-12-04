@@ -9,11 +9,10 @@
 # in CI); Gatekeeper / SmartScreen warnings are expected and the README
 # explains how to open them.
 #
-# ⚠️  There is deliberately NO `publish:` section. Releases are uploaded by CI
-# with `gh release create`. Do NOT switch this project to electron-updater
-# unless code signing (and, on macOS, notarisation) is enabled first: an
-# unsigned auto-update channel is a remote-code-execution vector - whoever can
-# swap latest.yml / the artifact on the feed controls what every client runs.
+# GUI updates use an explicit download/verify/install flow in app-updater.ts.
+# SHA256 manifests stay on the canonical GitHub repository; only package
+# downloads may use a user-configured mirror. macOS verifies its ad-hoc signature
+# and bundle identity before a staged replacement. No automatic update feed.
 appId: dev.ipatoolgui.desktop
 productName: IPATool GUI
 copyright: Copyright © 2026 ipatool-gui contributors

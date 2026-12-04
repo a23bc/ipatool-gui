@@ -521,7 +521,8 @@ export class IpatoolApi {
   async getVersionMetadata(
     selector: AppSelector,
     externalVersionID: string,
-    platform?: Platform
+    platform?: Platform,
+    signal?: AbortSignal
   ): Promise<VersionMetadata> {
     const result = await this.execute({
       kind: 'metadata',
@@ -531,6 +532,7 @@ export class IpatoolApi {
         externalVersionID,
         platform: platform ?? settingsStore.getInternal().defaultPlatform
       }),
+      signal,
       timeoutMs: 90_000
     })
     const success = this.assertSuccess(result, 'Could not read version metadata')

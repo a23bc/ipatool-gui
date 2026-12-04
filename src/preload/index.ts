@@ -110,6 +110,10 @@ const api: RendererApi = {
   prepareEngine: (selection, refresh) => ipcRenderer.invoke(IPC.EnginePrepare, selection, refresh),
   checkEngineUpdate: () => ipcRenderer.invoke(IPC.EngineCheckUpdate),
   uninstallEngine: (): Promise<EngineStatus> => ipcRenderer.invoke(IPC.EngineUninstall),
+  getAppUpdateState: () => ipcRenderer.invoke(IPC.AppUpdateState),
+  downloadAppUpdate: () => ipcRenderer.invoke(IPC.AppDownloadUpdate),
+  cancelAppUpdate: () => ipcRenderer.invoke(IPC.AppCancelUpdate),
+  installAppUpdate: () => ipcRenderer.invoke(IPC.AppInstallUpdate),
   checkAppUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke(IPC.AppCheckUpdate),
 
   login: (
@@ -146,12 +150,14 @@ const api: RendererApi = {
     ipcRenderer.invoke(IPC.StoreSearch, request),
   listVersions: (selector: AppSelector, platform?: Platform): Promise<Operation<VersionsResult>> =>
     ipcRenderer.invoke(IPC.StoreVersions, selector, platform),
+  cancelVersionMetadata: (ids) => ipcRenderer.invoke(IPC.StoreCancelMetadata, ids),
   getVersionMetadata: (
     selector: AppSelector,
     externalVersionID: string,
     platform?: Platform,
+    requestId?: string,
   ): Promise<Operation<VersionMetadata>> =>
-    ipcRenderer.invoke(IPC.StoreVersionMetadata, selector, externalVersionID, platform),
+    ipcRenderer.invoke(IPC.StoreVersionMetadata, selector, externalVersionID, platform, requestId),
   listPurchases: (request?: PurchasesRequest): Promise<Operation<PurchasesResult>> =>
     ipcRenderer.invoke(IPC.StorePurchases, request ?? {}),
   purchase: (selector: AppSelector, platform?: Platform): Promise<Operation<PurchaseOutcome>> =>

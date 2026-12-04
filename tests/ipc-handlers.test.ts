@@ -23,6 +23,10 @@ const state = vi.hoisted(() => ({
   rawCalls: [] as string[][],
   queueControl: [] as Array<[string, string]>,
   installCalls: [] as Array<[string, boolean]>,
+  activeDownloads: 0,
+  updateResult: 'installer-opened',
+  updateFailure: false,
+  releasedUpdateHolds: 0,
 }))
 
 vi.mock('electron', () => ({
@@ -99,7 +103,11 @@ vi.mock('@main/accounts', () => ({
     markIdentity: () => {},
     setCredentialStorage: async () => {},
     withSessionOperation: async <T>(_id: string, operation: () => Promise<T>) => operation(),
-    withLoginSession: async <T>(id: string, _email: string, operation: (target: string) => Promise<T>) => operation(id),
+    withLoginSession: async <T>(
+      id: string,
+      _email: string,
+      operation: (target: string) => Promise<T>,
+    ) => operation(id),
   },
   AccountError: class AccountError extends Error {
     constructor(
@@ -150,6 +158,10 @@ vi.mock('@main/artwork', () => ({ artworkCache: { get: async () => null, clear: 
 
 vi.mock('@main/queue', () => ({
   downloadQueue: {
+    holdForUpdate: () => {
+      if (state.activeDownloads) throw new Error('Pause active downloads')
+      return () => { state.releasedUpdateHolds += 1 }
+    },
     snapshot: () => ({ items: [], concurrency: 2, active: 0 }),
     enqueue: () => [],
     control: (id: string, action: string) => {
@@ -160,6 +172,16 @@ vi.mock('@main/queue', () => ({
     on: () => {},
     setConcurrency: () => {},
     deletePartial: async () => ({ deleted: false, path: null }),
+  },
+}))
+vi.mock('@main/app-updater', () => ({
+  appUpdater: {
+    state: { state: 'idle', version: null, received: 0, total: null, error: null },
+    on: () => {},
+    install: async () => {
+      if (state.updateFailure) throw new Error('installer failed')
+      return { state: state.updateResult }
+    },
   },
 }))
 
@@ -630,14 +652,21 @@ describe('IPC account lifecycle', () => {
 
   it('publishes the reused login session as active and returns the same snapshot to the caller', async () => {
     const existing = 'aexisting123'
-    const snapshot = { ...signedIn, activeId: existing, accounts: [{ ...signedIn.accounts[0]!, id: existing }] }
-    const resolver = vi.spyOn(accounts, 'withLoginSession').mockImplementation(
-      async (_id, _email, operation) => operation(existing),
-    )
+    const snapshot = {
+      ...signedIn,
+      activeId: existing,
+      accounts: [{ ...signedIn.accounts[0]!, id: existing }],
+    }
+    const resolver = vi
+      .spyOn(accounts, 'withLoginSession')
+      .mockImplementation(async (_id, _email, operation) => operation(existing))
     const activate = vi.spyOn(accounts, 'activate')
     const captured = vi.spyOn(session, 'afterLogin')
     const login = vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
-      status: 'ok', account: { name: 'Me', email: profile.email }, message: '', taskId: 't',
+      status: 'ok',
+      account: { name: 'Me', email: profile.email },
+      message: '',
+      taskId: 't',
     })
     vi.spyOn(accounts, 'snapshot').mockResolvedValue(snapshot)
     const result = await call(IPC.AuthLogin, profile.email, 'password', undefined, profile.id)
@@ -649,14 +678,18 @@ describe('IPC account lifecycle', () => {
   })
 
   it.each(['needs-2fa', 'bad-credentials'] as const)(
-    'does not select the reused session while login reports %s', async (status) => {
-      vi.spyOn(accounts, 'withLoginSession').mockImplementation(
-        async (_id, _email, operation) => operation('aexisting123'),
+    'does not select the reused session while login reports %s',
+    async (status) => {
+      vi.spyOn(accounts, 'withLoginSession').mockImplementation(async (_id, _email, operation) =>
+        operation('aexisting123'),
       )
       const activate = vi.spyOn(accounts, 'activate')
       const captured = vi.spyOn(session, 'afterLogin')
       vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
-        status, account: null, message: '', taskId: 't',
+        status,
+        account: null,
+        message: '',
+        taskId: 't',
       })
       expect(await call(IPC.AuthLogin, profile.email, 'password')).toMatchObject({ status })
       expect(activate).not.toHaveBeenCalled()
@@ -666,16 +699,22 @@ describe('IPC account lifecycle', () => {
 
   it('keeps a user-selected active account when a background login succeeds elsewhere', async () => {
     const requested = 'adraft123'
-    vi.spyOn(accounts, 'withLoginSession').mockImplementation(
-      async (_id, _email, operation) => operation('aexisting123'),
+    vi.spyOn(accounts, 'withLoginSession').mockImplementation(async (_id, _email, operation) =>
+      operation('aexisting123'),
     )
     const activate = vi.spyOn(accounts, 'activate')
     vi.spyOn(accounts, 'snapshot').mockResolvedValue(signedIn)
     vi.spyOn(ipatoolApi, 'login').mockResolvedValueOnce({
-      status: 'ok', account: { name: 'Elsewhere', email: 'elsewhere@example.invalid' }, message: '', taskId: 't',
+      status: 'ok',
+      account: { name: 'Elsewhere', email: 'elsewhere@example.invalid' },
+      message: '',
+      taskId: 't',
     })
-    expect(await call(IPC.AuthLogin, 'elsewhere@example.invalid', 'password', undefined, requested)).toMatchObject({
-      status: 'ok', snapshot: signedIn,
+    expect(
+      await call(IPC.AuthLogin, 'elsewhere@example.invalid', 'password', undefined, requested),
+    ).toMatchObject({
+      status: 'ok',
+      snapshot: signedIn,
     })
     expect(activate).not.toHaveBeenCalled()
   })
@@ -1024,5 +1063,68 @@ describe('IPC window and event forwarding', () => {
     listeners.get('theme:updated')!()
     expect(win.webContents.send).toHaveBeenLastCalledWith('system:theme', 'light')
     expect(Notification.isSupported()).toBe(false)
+  })
+})
+
+describe('metadata cancellation ownership', () => {
+  it('cancels only requests created by the same renderer and releases them after completion', async () => {
+    const { EventEmitter } = await import('node:events')
+    const first = Object.assign(new EventEmitter(), { id: 101 })
+    const second = Object.assign(new EventEmitter(), { id: 102 })
+    let resolve!: (value: { externalVersionID: string; displayVersion: string }) => void
+    let signal: AbortSignal | undefined
+    vi.spyOn(ipatoolApi, 'getVersionMetadata').mockImplementationOnce(
+      (_selector, _id, _platform, requestSignal) => {
+        signal = requestSignal
+        return new Promise((done) => {
+          resolve = done
+        })
+      },
+    )
+    const pending = state.handlers.get(IPC.StoreVersionMetadata)!(
+      { sender: first },
+      {},
+      '123',
+      'iphone',
+      'version-1-1',
+    )
+    state.handlers.get(IPC.StoreCancelMetadata)!({ sender: second }, ['version-1-1'])
+    expect(signal!.aborted).toBe(false)
+    state.handlers.get(IPC.StoreCancelMetadata)!({ sender: first }, ['version-1-1'])
+    expect(signal!.aborted).toBe(true)
+    resolve({ externalVersionID: '123', displayVersion: '1.0' })
+    await pending
+    expect(first.listenerCount('destroyed')).toBe(0)
+  })
+  it('rejects arbitrary tokens and oversized cancellation requests', () => {
+    expect(() => call(IPC.StoreVersionMetadata, {}, '123', undefined, '../../untrusted')).toThrow(
+      'Invalid metadata request',
+    )
+    expect(() => call(IPC.StoreCancelMetadata, Array(101).fill('version-1-1'))).toThrow(
+      'Invalid metadata request',
+    )
+  })
+})
+
+describe('GUI install queue coordination', () => {
+  beforeEach(() => {
+    state.activeDownloads = 0
+    state.updateFailure = false
+    state.releasedUpdateHolds = 0
+    state.updateResult = 'installer-opened'
+  })
+  it('releases the queue for a system installer but holds it through replacement', async () => {
+    await call(IPC.AppInstallUpdate)
+    expect(state.releasedUpdateHolds).toBe(1)
+    state.updateResult = 'installing'
+    await call(IPC.AppInstallUpdate)
+    expect(state.releasedUpdateHolds).toBe(1)
+  })
+  it('restores queue scheduling after a failed install and refuses active downloads', async () => {
+    state.updateFailure = true
+    await expect(call(IPC.AppInstallUpdate)).rejects.toThrow('installer failed')
+    expect(state.releasedUpdateHolds).toBe(1)
+    state.activeDownloads = 1
+    await expect(call(IPC.AppInstallUpdate)).rejects.toThrow('Pause active downloads')
   })
 })

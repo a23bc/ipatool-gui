@@ -52,7 +52,10 @@ import { settingsStore } from './settings'
 import { afterLogin, refreshAll, switchTo, verifySession } from './session'
 import { taskRegistry } from './tasks'
 import { APP_PRODUCT, APP_VERSION, checkAppUpdate } from './update'
+import { appUpdater } from './app-updater'
 import { syncTitleBarOverlay } from './window'
+
+const metadataRequests = new Map<string, AbortController>()
 
 export function broadcast<T>(channel: string, payload: T): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -282,6 +285,20 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.EngineReleases, () => wrap(() => engineManager.releases(30)))
   ipcMain.handle(IPC.EngineCheckUpdate, () => engineManager.checkUpdate())
   ipcMain.handle(IPC.AppCheckUpdate, () => checkAppUpdate())
+  ipcMain.handle(IPC.AppUpdateState, () => appUpdater.state)
+  ipcMain.handle(IPC.AppDownloadUpdate, () => appUpdater.download())
+  ipcMain.handle(IPC.AppCancelUpdate, () => appUpdater.cancel())
+  ipcMain.handle(IPC.AppInstallUpdate, async () => {
+    const releaseQueue = downloadQueue.holdForUpdate()
+    try {
+      const result = await appUpdater.install()
+      if (result.state !== 'installing') releaseQueue()
+      return result
+    } catch (error) {
+      releaseQueue()
+      throw error
+    }
+  })
 
   /* ---------------------------------------------------------------- *
    * accounts
@@ -475,17 +492,48 @@ export function registerIpc(): void {
       wrap(() => ipatoolApi.listVersions(selector ?? {}, platform)),
   )
 
+  ipcMain.handle(IPC.StoreCancelMetadata, (event, ids: string[]) => {
+    if (!Array.isArray(ids) || ids.length > 100) throw new Error('Invalid metadata request IDs')
+    for (const id of ids) metadataRequests.get(String(event.sender.id) + ':' + String(id))?.abort()
+  })
   ipcMain.handle(
     IPC.StoreVersionMetadata,
     (
-      _e,
+      event,
       selector: { appId?: number; bundleID?: string },
       externalVersionID: string,
       platform?: Settings['defaultPlatform'],
-    ) =>
-      wrap(() =>
-        ipatoolApi.getVersionMetadata(selector ?? {}, String(externalVersionID), platform),
-      ),
+      requestId?: string,
+    ) => {
+      if (requestId !== undefined && !/^version-\d+-\d+$/.test(requestId))
+        throw new Error('Invalid metadata request ID')
+      if (metadataRequests.size >= 64) throw new Error('Too many metadata requests')
+      if (!requestId)
+        return wrap(() =>
+          ipatoolApi.getVersionMetadata(selector ?? {}, String(externalVersionID), platform),
+        )
+      const key = String(event.sender.id) + ':' + requestId
+      const controller = new AbortController()
+      const onDestroyed = (): void => {
+        controller.abort()
+      }
+      if (requestId) {
+        metadataRequests.get(key)?.abort()
+        metadataRequests.set(key, controller)
+        event.sender.once('destroyed', onDestroyed)
+      }
+      return wrap(() =>
+        ipatoolApi.getVersionMetadata(
+          selector ?? {},
+          String(externalVersionID),
+          platform,
+          controller.signal,
+        ),
+      ).finally(() => {
+        if (requestId) event.sender.removeListener('destroyed', onDestroyed)
+        if (requestId && metadataRequests.get(key) === controller) metadataRequests.delete(key)
+      })
+    },
   )
 
   ipcMain.handle(
@@ -783,6 +831,7 @@ export function applySettings(settings: Settings): void {
 
 /** Emits task/queue events to the renderer and raises OS notifications. */
 export function registerEventForwarding(): void {
+  appUpdater.on('state', (state) => broadcast('update:state', state))
   taskRegistry.on('created', (task) => broadcast('task:created', task))
   taskRegistry.on('log', (payload) => broadcast('task:log', payload))
   taskRegistry.on('finished', (task) => broadcast('task:finished', task))

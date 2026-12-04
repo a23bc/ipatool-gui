@@ -212,9 +212,22 @@ jobs:
           # appimagetool generates this when zsyncmake is installed; fall back
           # to zsyncmake directly so a missing helper cannot silently drop it.
           if [ ! -f "${APPIMAGE}.zsync" ]; then
-            zsyncmake -u "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${NAME}.zsync" \
+            zsyncmake -u "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${NAME}" \
               -o "${APPIMAGE}.zsync" "$APPIMAGE"
           fi
+          # Some appimagetool versions put the sidecar URL in its own URL field.
+          # Keep binary block checksums unchanged; URL points to the payload.
+          APPIMAGE_PATH="$APPIMAGE" node --input-type=module - <<'NODE'
+          import fs from 'node:fs';
+          const file = process.env.APPIMAGE_PATH + '.zsync';
+          const data = fs.readFileSync(file);
+          const split = data.indexOf(Buffer.from('\n\n'));
+          if (split < 0) throw new Error('Invalid zsync header');
+          const url = 'https://github.com/' + process.env.GITHUB_REPOSITORY + '/releases/download/' + process.env.GITHUB_REF_NAME + '/' + process.env.APPIMAGE_PATH.split('/').pop();
+          const header = data.subarray(0, split).toString('utf8').replace(/^URL:.*$/m, 'URL: ' + url);
+          if (!header.split('\n').includes('URL: ' + url)) throw new Error('Missing zsync URL');
+          fs.writeFileSync(file, Buffer.concat([Buffer.from(header), data.subarray(split)]));
+          NODE
           ls -lh "$APPIMAGE" "${APPIMAGE}.zsync"
 
       # macOS: turn the unpacked .app into a single runnable archive.

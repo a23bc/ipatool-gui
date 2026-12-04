@@ -36,7 +36,7 @@ export class HttpError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly url: string
+    readonly url: string,
   ) {
     super(message)
     this.name = 'HttpError'
@@ -48,11 +48,15 @@ export async function fetchBuffer(url: string, options: FetchOptions = {}): Prom
   const response = await fetchImpl()(url, {
     signal: options.signal,
     redirect: 'follow',
-    headers: { 'User-Agent': USER_AGENT, ...(options.headers ?? {}) }
+    headers: { 'User-Agent': USER_AGENT, ...(options.headers ?? {}) },
   })
 
   if (!response.ok) {
-    throw new HttpError(`HTTP ${response.status} ${response.statusText || ''}`.trim(), response.status, url)
+    throw new HttpError(
+      `HTTP ${response.status} ${response.statusText || ''}`.trim(),
+      response.status,
+      url,
+    )
   }
 
   const lengthHeader = response.headers.get('content-length')
@@ -101,15 +105,19 @@ export async function fetchText(url: string, options: FetchOptions = {}): Promis
  */
 export async function fetchTextWithFinalUrl(
   url: string,
-  options: FetchOptions = {}
+  options: FetchOptions = {},
 ): Promise<{ text: string; url: string }> {
   const response = await fetchImpl()(url, {
     signal: options.signal,
     redirect: 'follow',
-    headers: { 'User-Agent': USER_AGENT, ...(options.headers ?? {}) }
+    headers: { 'User-Agent': USER_AGENT, ...(options.headers ?? {}) },
   })
   if (!response.ok) {
-    throw new HttpError(`HTTP ${response.status} ${response.statusText || ''}`.trim(), response.status, url)
+    throw new HttpError(
+      `HTTP ${response.status} ${response.statusText || ''}`.trim(),
+      response.status,
+      url,
+    )
   }
   const text = await response.text()
   return { text, url: response.url }
@@ -118,7 +126,7 @@ export async function fetchTextWithFinalUrl(
 export async function fetchJson<T>(url: string, options: FetchOptions = {}): Promise<T> {
   const text = await fetchText(url, {
     ...options,
-    headers: { Accept: 'application/vnd.github+json', ...(options.headers ?? {}) }
+    headers: { Accept: 'application/vnd.github+json', ...(options.headers ?? {}) },
   })
   try {
     return JSON.parse(text) as T
@@ -148,4 +156,45 @@ export function describeHttpError(error: unknown, url: string): string {
   }
   const message = error instanceof Error ? error.message : String(error)
   return `${message} (${url})`
+}
+
+/** Stream large GUI installers to disk without retaining the whole body. */
+export async function fetchToFile(
+  url: string,
+  file: string,
+  options: FetchOptions = {},
+): Promise<void> {
+  const { open } = await import('node:fs/promises')
+  const response = await fetchImpl()(url, {
+    signal: options.signal,
+    redirect: 'follow',
+    headers: { 'User-Agent': USER_AGENT },
+  })
+  if (!response.ok) throw new HttpError('HTTP ' + response.status, response.status, url)
+  if (!response.body) throw new Error('Empty update response')
+  const total = Number(response.headers.get('content-length')) || null
+  const limit = 2 * 1024 * 1024 * 1024
+  if (total && total > limit) {
+    await response.body.cancel()
+    throw new Error('Update package is too large')
+  }
+  const reader = response.body.getReader()
+  let output: Awaited<ReturnType<typeof open>> | null = null
+  let received = 0
+  try {
+    output = await open(file, 'wx', 0o600)
+    for (;;) {
+      options.signal?.throwIfAborted()
+      const { done, value } = await reader.read()
+      if (done) break
+      received += value.byteLength
+      if (received > limit) throw new Error('Update package is too large')
+      await output.writeFile(value)
+      options.onProgress?.(received, total)
+    }
+    if (total !== null && total !== received) throw new Error('Incomplete update download')
+  } finally {
+    await reader.cancel().catch(() => {})
+    await output?.close()
+  }
 }

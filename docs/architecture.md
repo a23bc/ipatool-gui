@@ -231,10 +231,12 @@ Windows 产物未签名。
   部分第三方解压工具会丢掉它们，那才会让 app *真的*损坏。
 - **Windows**：接受 SmartScreen 提示即可。
 
-> ⚠️ **未签名意味着分发链路上的任何中间人（镜像站 / CDN）都可以替换安装包而用户无从校验。**
-> 因此本项目**禁止在未启用代码签名前切换到 `electron-updater` 自动更新**：未签名的
-> auto-update 通道是 RCE 向量（攻击者替换 `latest.yml` 即可让所有客户端执行任意代码）。
-> 当前的更新检查只做「提示 + 跳转 Release 页」，由用户手动下载。
+> GUI 更新在「设置 → 关于」中由用户主动下载、确认安装。主进程从本仓库的官方 HTTPS
+> Release 获取 SHA256 清单，镜像只提供安装包；下载后和安装前都校验文件。macOS 还检查
+> bundle 标识、版本、架构及 ad-hoc 签名，退出后替换，在新版窗口启动前保留回滚副本。
+> Windows 使用 NSIS 或单文件便携版替换，Linux 使用 AppImage 替换或系统 deb 安装程序。
+> 这条信任链仍依赖仓库和 GitHub HTTPS，不等同于 Developer ID 公证或 Windows 代码签名。
+> 平台限制与发布包要求见 [发布规则](releasing.md#应用内更新--in-app-updates)。
 >
 > 持有证书的 fork 无需修改仓库即可签名：导出 `CSC_LINK`（证书 base64）与
 > `CSC_KEY_PASSWORD` 环境变量，electron-builder 会自动拾取；macOS 上再追加
