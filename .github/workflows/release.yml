@@ -244,6 +244,29 @@ jobs:
           tar -czf "$OUT" -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
           echo "packaged $OUT from $APP_DIR"
 
+      # The in-app updater downloads the architecture-matched DMG. Build it
+      # directly from the signed app bundle; this does not need to mount a disk
+      # image, which is unavailable on some hosted macOS runners.
+      - name: Package the .app as an update DMG
+        if: matrix.platform == 'mac'
+        run: |
+          APP_DIR="$(find release -maxdepth 2 -name '*.app' -type d -print -quit)"
+          if [ -z "$APP_DIR" ]; then
+            echo "::error::electron-builder produced no .app directory"
+            exit 1
+          fi
+          VERSION="$(node -p "require('./package.json').version")"
+          STAGE=release/dmg-stage
+          mkdir -p "$STAGE"
+          ditto "$APP_DIR" "$STAGE/$(basename "$APP_DIR")"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create \
+            -volname "IPATool GUI ${VERSION}" \
+            -srcfolder "$STAGE" \
+            -ov -format UDZO \
+            "release/ipatool-gui-${VERSION}-mac-${{ matrix.arch }}.dmg"
+          rm -rf "$STAGE"
+
       # The only look anyone gets at the macOS bundle: nobody on this project
       # owns a Mac, so this records what codesign and Gatekeeper make of the
       # artifact that actually ships (a downloaded ad-hoc signed app is reported

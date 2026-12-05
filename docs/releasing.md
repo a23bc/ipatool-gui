@@ -26,7 +26,7 @@
 - Pull request 和 `main` 上的 CI 用于验证；仅推送普通功能分支不会构建安装包。
 - 需要检查候选包时，从 Actions 手动运行 **Release** 工作流，保持 `publish` 未勾选。它会构建并上传临时 Actions artifacts（保留 30 天），不会创建 GitHub Release。
 - 正式版确认后，先推送已通过 CI 的提交，再推送与应用版本一致的 `vMAJOR.MINOR.PATCH` 标签。Release 工作流会构建 Windows x64、macOS x64/arm64、Linux x64/arm64，并在全部构建成功后自动创建 **Draft Release**。推标签不会自动公开发布。
-- macOS 当前 CI 产物为 ad-hoc 签名、未公证的 `.app.tar.gz`；CI 不生成 `.dmg`。本机 `npm run dist:mac` 可以生成 DMG，但它不会自动加入 GitHub Release。若正式版要求提供 DMG，必须先验证并明确纳入发布产物，再发布。
+- macOS CI 同时生成 ad-hoc 签名、未公证的 `.app.tar.gz` 和供应用内更新使用的架构匹配 `.dmg`；两者都进入架构专属产物及 SHA256 清单。正式版前应检查 DMG 中的应用与安装链接，并验证更新器选中的文件名与清单一致。
 - 检查 Draft 中五个平台/架构产物、文件名、`SHA256SUMS.txt` 和安装说明；至少验证一个实际下载包能启动。将自动生成说明里的占位内容替换成清晰的版本亮点、已知问题及完整变更链接。只有审核完 Draft 后才点击 **Publish release**。
 - 任一矩阵构建、校验和生成或产物检查失败时，不发布 Draft。若只是 runner 等临时故障，可重跑同一工作流；正式公开后若需要改代码，则提交修复并使用新的版本号和标签重新构建。未公开的 Draft 可在维护者明确决定撤回后删除草稿及候选标签，保留版本号重新准备；必须重新通过 CI、构建、测试和产物核验，不能沿用旧包或旧校验清单。正式公开的版本号和标签绝不复用。
 
@@ -58,7 +58,7 @@ The release commit must be merged to `main`, with green CI on that commit. Befor
 - Pull requests and CI on `main` validate changes. Pushing an ordinary feature branch does not build installers.
 - To inspect candidate packages, manually run the **Release** workflow with `publish` unchecked. It uploads temporary Actions artifacts retained for 30 days and creates no GitHub Release.
 - For an approved stable release, push the CI-verified commit and then its matching `vMAJOR.MINOR.PATCH` tag. The Release workflow builds Windows x64, macOS x64/arm64, and Linux x64/arm64. After all builds succeed, it creates a **Draft Release**; pushing a tag does not publish it.
-- Current CI macOS assets are ad-hoc signed, not notarized `.app.tar.gz` archives; CI does not produce a `.dmg`. A local `npm run dist:mac` can produce a DMG, but it is not added to the GitHub Release automatically. If a release requires a DMG, verify and explicitly include it before publishing.
+- macOS CI produces both ad-hoc signed, not notarized `.app.tar.gz` archives and architecture-matched `.dmg` files for in-app updates. Both are included in the per-architecture artifact and SHA256 manifest. Inspect the app and Applications link in each DMG, and confirm the updater-selected filename matches the manifest before release.
 - Inspect all five platform/architecture assets, filenames, `SHA256SUMS.txt`, and installation instructions in the draft; verify at least one downloaded package launches. Replace the generated notes placeholder with concise highlights, known issues, and the full changelog link. Click **Publish release** only after reviewing the draft.
 - If any matrix build, checksum generation, or artifact inspection fails, do not publish. Rerun the same workflow for transient runner failures; after publication, source changes require a new version and tag. An unpublished Draft may be withdrawn by an explicit maintainer decision: delete the draft and candidate tag, then prepare the same version again with fresh CI, builds, smoke tests and artifact verification. Never reuse the old packages or checksums. Published version numbers and tags are never reused.
 
