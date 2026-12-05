@@ -47,7 +47,7 @@ import {
   parseBuildManifest,
   type NightlyBuild,
 } from './engine-nightly'
-import { compareSemver } from '../shared/semver'
+import { parseSemver, compareSemver } from '../shared/semver'
 import { safeVersionString } from '../shared/validate'
 import { parseSha256Sum, parseVersion } from '../shared/ipatool/parse'
 import { findTarFile, parseTar } from '../shared/tar'
@@ -454,14 +454,20 @@ export class EngineManager extends EventEmitter {
    */
   async checkUpdate(): Promise<EngineUpdateCheck> {
     const current = (this.state.version ?? '').replace(/^v/, '')
-    const channel = settingsStore.getInternal().defaultEngine
+    const channel = this.selection || settingsStore.getInternal().defaultEngine
+    const checkedPath = this.state.path
+    const stillCurrent = (): boolean =>
+      this.state.path === checkedPath &&
+      (this.state.version ?? '').replace(/^v/, '') === current &&
+      (this.selection || settingsStore.getInternal().defaultEngine) === channel
     if (isBuildChannel(channel)) {
       try {
         const manifest = await this.fetchBuild(channel)
         return {
           current,
           latest: manifest.build.version,
-          hasUpdate: current !== '' && current !== manifest.build.version,
+          hasUpdate:
+            stillCurrent() && current !== '' && compareSemver(manifest.build.version, current) > 0,
           error: null,
         }
       } catch (error) {
@@ -472,6 +478,12 @@ export class EngineManager extends EventEmitter {
           error: error instanceof Error ? error.message : String(error),
         }
       }
+    }
+    // Custom/prerelease builds have no authoritative upstream stable comparison.
+    // In particular, an upstream 2.8.1 is not an update to 2.8.1-nightly.*.
+    const parsed = parseSemver(current)
+    if (!parsed || parsed.prerelease.length > 0 || current.includes('+')) {
+      return { current, latest: null, hasUpdate: false, error: null }
     }
     try {
       const list = await this.releases(15)
@@ -484,7 +496,8 @@ export class EngineManager extends EventEmitter {
       for (const v of stable) {
         if (compareSemver(v, newest) > 0) newest = v
       }
-      const hasUpdate = current !== '' && newest !== '' && compareSemver(newest, current) > 0
+      const hasUpdate =
+        stillCurrent() && current !== '' && newest !== '' && compareSemver(newest, current) > 0
       return { current, latest: newest === '' ? null : newest, hasUpdate, error: null }
     } catch (error) {
       return {

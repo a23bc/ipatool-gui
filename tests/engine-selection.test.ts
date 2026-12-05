@@ -472,3 +472,49 @@ it('checks existing module engines without installing or changing any selection'
   expect(state.settings.defaultEngine).toBe('nightly-patch')
   expect(state.settings.moduleEngines.search).toBe('2.8.0')
 })
+
+describe('engine update source boundaries', () => {
+  it('drops an update result when its engine source changes during the request', async () => {
+    const manager = new EngineManager()
+    await manager.detect()
+    const releases = vi.spyOn(manager, 'releases').mockImplementation(async () => {
+      state.settings.defaultEngine = 'nightly'
+      return [{ version: '9.0.0', prerelease: false, hasAssetForThisPlatform: true, publishedAt: null }]
+    })
+    expect((await manager.checkUpdate()).hasUpdate).toBe(false)
+    releases.mockRestore()
+  })
+  it('does not compare custom nightly or patch builds against upstream stable releases', async () => {
+    for (const version of [
+      '2.8.1-nightly.20261204.1.1+aaaaaaaaaaaa',
+      '2.8.1-stable-patch.20261204.1.1+aaaaaaaaaaaa',
+      '2.8.1+custom',
+    ]) {
+      const manager = new EngineManager()
+      vi.spyOn(manager, 'state', 'get').mockReturnValue({
+        state: 'ready',
+        path: '/custom/ipatool',
+        source: 'settings',
+        version,
+        message: null,
+        code: null,
+        download: null,
+      })
+      state.settings.defaultEngine = ''
+      const before = state.requests.length
+      expect(await manager.checkUpdate()).toMatchObject({
+        hasUpdate: false,
+        latest: null,
+        error: null,
+      })
+      expect(state.requests).toHaveLength(before)
+    }
+  })
+  it('does not offer an older nightly manifest as an update', async () => {
+    publishNightly(2)
+    const manager = new EngineManager()
+    await manager.install('nightly')
+    publishNightly(1)
+    expect((await manager.checkUpdate()).hasUpdate).toBe(false)
+  })
+})

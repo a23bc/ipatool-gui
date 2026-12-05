@@ -14,6 +14,7 @@ import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
 import { mkdir } from 'node:fs/promises'
 import { applySettings, publishAccounts, registerEventForwarding, registerIpc } from './ipc'
 import { createMainWindow } from './window'
+import { markUpdatedAppReady } from './app-installer'
 import { settingsStore } from './settings'
 import { accounts } from './accounts'
 import { engineManager } from './engine'
@@ -104,6 +105,9 @@ async function bootstrap(): Promise<void> {
   settingsStore.on('change', (next: Settings) => applySettings(next))
 
   mainWindow = createMainWindow()
+  mainWindow.once('ready-to-show', () => {
+    void markUpdatedAppReady().catch(() => {})
+  })
 
   mainWindow.on('closed', () => {
     mainWindow = null

@@ -478,3 +478,20 @@ export interface ProgressEvent {
   speed: number
   etaSec: number | null
 }
+
+/** GUI package update lifecycle, independent of the ipatool engine. */
+export interface AppUpdateState {
+  state:
+    | 'idle'
+    | 'checking'
+    | 'downloading'
+    | 'verifying'
+    | 'downloaded'
+    | 'installing'
+    | 'installer-opened'
+    | 'error'
+  version: string | null
+  received: number
+  total: number | null
+  error: string | null
+}

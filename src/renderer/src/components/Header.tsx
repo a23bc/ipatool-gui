@@ -50,7 +50,7 @@ function EnginePill(): ReactNode {
   const colors = {
     ok: { fg: 'var(--success)', bg: 'var(--success-soft)' },
     warn: { fg: 'var(--warn)', bg: 'var(--warn-soft)' },
-    bad: { fg: 'var(--danger)', bg: 'var(--danger-soft)' }
+    bad: { fg: 'var(--danger)', bg: 'var(--danger-soft)' },
   }[tone]
 
   return (
@@ -135,11 +135,14 @@ export const Header = memo(function Header(): ReactNode {
         borderColor: 'var(--border)',
         background: 'var(--bg-elev)',
         paddingLeft: padding.left,
-        paddingRight: padding.right
+        paddingRight: padding.right,
       }}
     >
       <div className="relative flex h-[28px] min-w-0 flex-1 items-center">
-        <span className="pointer-events-none absolute left-2.5 flex" style={{ color: 'var(--text-faint)' }}>
+        <span
+          className="pointer-events-none absolute left-2.5 flex"
+          style={{ color: 'var(--text-faint)' }}
+        >
           {loading ? <Spinner size={13} /> : <Icon name="search" size={13} />}
         </span>
         <input
@@ -222,7 +225,11 @@ export const StatusBar = memo(function StatusBar(): ReactNode {
   return (
     <footer
       className="flex h-[var(--statusbar-h)] min-w-0 shrink-0 items-center gap-3 overflow-hidden border-t px-3 text-[11px]"
-      style={{ borderColor: 'var(--border)', background: 'var(--bg-elev)', color: 'var(--text-faint)' }}
+      style={{
+        borderColor: 'var(--border)',
+        background: 'var(--bg-elev)',
+        color: 'var(--text-faint)',
+      }}
     >
       <span
         className="flex min-w-0 max-w-[280px] items-center gap-1.5"
@@ -235,7 +242,7 @@ export const StatusBar = memo(function StatusBar(): ReactNode {
               ? 'var(--success)'
               : engine.state === 'missing'
                 ? 'var(--danger)'
-                : 'var(--warn)'
+                : 'var(--warn)',
           }}
         />
         <span className="min-w-0 truncate">{engineLabel}</span>
@@ -246,16 +253,25 @@ export const StatusBar = memo(function StatusBar(): ReactNode {
         title={activeView?.conflict ? t(`accounts.conflict.${activeView.conflict}`) : accountLabel}
       >
         {activeView?.conflict ? (
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: 'var(--danger)' }} />
+          <span
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{ background: 'var(--danger)' }}
+          />
         ) : null}
-        <span className="min-w-0 truncate">{t('statusbar.account')}: {accountLabel}</span>
+        <span className="min-w-0 truncate">
+          {t('statusbar.account')}: {accountLabel}
+        </span>
         {accounts.accounts.length > 1 ? (
-          <span className="shrink-0 whitespace-nowrap faint"> · {t('accounts.count', { n: accounts.accounts.length })}</span>
+          <span className="shrink-0 whitespace-nowrap faint">
+            {' '}
+            · {t('accounts.count', { n: accounts.accounts.length })}
+          </span>
         ) : null}
       </span>
 
       <span className="shrink-0 whitespace-nowrap">
-        {t('statusbar.queue')}: {stats.running > 0 ? t('statusbar.active', { n: stats.running }) : t('statusbar.idle')}
+        {t('statusbar.queue')}:{' '}
+        {stats.running > 0 ? t('statusbar.active', { n: stats.running }) : t('statusbar.idle')}
         {stats.queued > 0 ? ` · ${stats.queued} ⏳` : ''}
         {stats.error > 0 ? ` · ${stats.error} ✕` : ''}
       </span>
@@ -276,7 +292,7 @@ export const StatusBar = memo(function StatusBar(): ReactNode {
           style={{ color: 'var(--accent)' }}
           title={t('settings.about.updateAvailable', { version: appUpdate.latest })}
           onClick={() => {
-            if (appUpdate.url) void window.api.openExternal(appUpdate.url)
+            useUiStore.getState().openSettings('about')
           }}
         >
           <Icon name="arrowUp" size={11} />

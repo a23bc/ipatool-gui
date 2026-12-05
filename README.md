@@ -36,7 +36,7 @@ the official GitHub releases and verifies the published SHA-256.
 | | |
 | --- | --- |
 | **Search** | Keyword / Bundle ID, platform filter, app icons, search history |
-| **Version history** | Full version list; download any specific version |
+| **Version history** | Visible versions queried first, adjustable concurrency, pause/resume and retry; download any specific version |
 | **Purchases** | Paginated apps owned by your Apple ID; multi-select batch download |
 | **Download queue** | Parallel downloads, true pause/resume (HTTP Range), retry, reorder, speed & ETA, persists across restarts |
 | **Multi-account** | Several Apple IDs side by side with one-click switching and isolated sessions |
@@ -148,7 +148,7 @@ Worth knowing (details in the docs):
 - **Pause is real pause** — uses ipatool’s HTTP Range resume, not cancel-and-restart.
 - **Credentials are never stored in plaintext** — OS keychain / `safeStorage`; refused rather than written when unavailable.
 - **Independent encrypted storage is optional** — per-account encrypted sessions can reduce repeated Keychain access prompts, with patched unofficial engines and additional recovery/maintenance tradeoffs.
-- **No silent auto-update** — the app can check for a newer release on launch, but it only shows a prompt and opens the release page; unsigned binaries are never downloaded or installed automatically.
+- **Updates require your action** — Settings → About can check, download and verify a GUI update inside the app. Installation requires a second confirmation. Writable macOS, AppImage and Windows single-file portable installations can replace and restart themselves; Windows setup and Linux deb use their system installers. Windows ZIP copies use the setup installer. macOS builds remain ad-hoc signed and not notarized; systems may still request authorization. Engine channels are checked separately, and custom Nightly builds are never compared with upstream stable releases.
 
 ---
 

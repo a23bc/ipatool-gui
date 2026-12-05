@@ -29,6 +29,14 @@ export function VersionsDrawer(): ReactNode {
   const meta = useVersionsStore((state) => state.meta)
   const loading = useVersionsStore((state) => state.loading)
   const working = useVersionsStore((state) => state.working)
+  const paused = useVersionsStore((state) => state.paused)
+  const concurrency = useVersionsStore((state) => state.concurrency)
+  const activeCount = useVersionsStore((state) => state.activeCount)
+  const pendingCount = useVersionsStore((state) => state.pendingCount)
+  const failedIds = useVersionsStore((state) => state.failedIds)
+  const setConcurrency = useVersionsStore((state) => state.setConcurrency)
+  const setPaused = useVersionsStore((state) => state.setPaused)
+  const retryFailed = useVersionsStore((state) => state.retryFailed)
   const error = useVersionsStore((state) => state.error)
   const platform = useVersionsStore((state) => state.platform)
   const load = useVersionsStore((state) => state.load)
@@ -62,10 +70,12 @@ export function VersionsDrawer(): ReactNode {
     (range: { start: number; end: number }) => {
       const currentIds = useVersionsStore.getState().ids
       // A little lookahead so rows resolve just before they scroll into view.
-      const slice = currentIds.slice(range.start, range.end + 6)
-      if (slice.length > 0) enqueueVisible(slice)
+      enqueueVisible(
+        currentIds.slice(range.start, range.end + 1),
+        currentIds.slice(range.end + 1, range.end + 7),
+      )
     },
-    [enqueueVisible]
+    [enqueueVisible],
   )
 
   const keyOf = useCallback((id: string) => id, [])
@@ -86,7 +96,11 @@ export function VersionsDrawer(): ReactNode {
             {info ? info.displayVersion : <span className="faint">…</span>}
           </span>
           <span className="w-[92px] shrink-0 truncate tabular-nums dim">
-            {info?.releaseDate ? formatDateOnly(info.releaseDate) : <span className="faint">…</span>}
+            {info?.releaseDate ? (
+              formatDateOnly(info.releaseDate)
+            ) : (
+              <span className="faint">…</span>
+            )}
           </span>
           <button
             type="button"
@@ -101,8 +115,8 @@ export function VersionsDrawer(): ReactNode {
                   version: info?.displayVersion ?? '',
                   platform,
                   externalVersionID: id,
-                  artworkKey: store.app?.id || undefined
-                }
+                  artworkKey: store.app?.id || undefined,
+                },
               ])
             }
           >
@@ -111,7 +125,7 @@ export function VersionsDrawer(): ReactNode {
         </div>
       )
     },
-    [meta, platform, enqueue, t]
+    [meta, platform, enqueue, t],
   )
 
   if (!app) return null
@@ -127,7 +141,11 @@ export function VersionsDrawer(): ReactNode {
       />
       <aside
         className="slide-in fixed right-0 top-0 z-50 flex h-full w-[460px] max-w-[92vw] flex-col border-l"
-        style={{ borderColor: 'var(--border)', background: 'var(--bg-elev)', boxShadow: 'var(--shadow)' }}
+        style={{
+          borderColor: 'var(--border)',
+          background: 'var(--bg-elev)',
+          boxShadow: 'var(--shadow)',
+        }}
         role="dialog"
         aria-modal="true"
       >
@@ -177,8 +195,8 @@ export function VersionsDrawer(): ReactNode {
                   name: app.name,
                   version: app.version,
                   platform,
-                  artworkKey: app.id || undefined
-                }
+                  artworkKey: app.id || undefined,
+                },
               ])
             }
             disabled={loading}
@@ -188,9 +206,49 @@ export function VersionsDrawer(): ReactNode {
           </button>
         </div>
 
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 text-[11.5px]"
+          style={{ borderColor: 'var(--border)' }}
+        >
+          <label className="flex items-center gap-2">
+            {t('versions.workers')}
+            <select
+              className="input h-[26px] w-[58px]"
+              value={concurrency}
+              onChange={(event) => setConcurrency(Number(event.target.value))}
+            >
+              {[1, 2, 4, 6, 8].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn h-[26px]"
+            disabled={loading || !ids.length}
+            onClick={() => setPaused(!paused)}
+          >
+            {t(paused ? 'versions.resume' : 'versions.pause')}
+          </button>
+          {failedIds.length ? (
+            <button type="button" className="btn h-[26px]" onClick={retryFailed}>
+              {t('versions.retry', { n: failedIds.length })}
+            </button>
+          ) : null}
+          <span className="dim" aria-live="polite">
+            {t('versions.pool', { active: activeCount, pending: pendingCount })}
+          </span>
+        </div>
+
         {error ? (
           <div className="shrink-0 px-4 pt-3">
-            <ErrorNotice message={error.message} hint={error.code} onRetry={() => void load(app, platform)} />
+            <ErrorNotice
+              message={error.message}
+              hint={error.code}
+              onRetry={() => void load(app, platform)}
+            />
           </div>
         ) : null}
 
@@ -209,7 +267,9 @@ export function VersionsDrawer(): ReactNode {
               keyOf={keyOf}
               renderItem={renderItem}
               onVisibleRange={onVisibleRange}
-              empty={<p className="px-4 py-8 text-center text-[12.5px] faint">{t('versions.empty')}</p>}
+              empty={
+                <p className="px-4 py-8 text-center text-[12.5px] faint">{t('versions.empty')}</p>
+              }
             />
           )}
         </div>
@@ -220,7 +280,10 @@ export function VersionsDrawer(): ReactNode {
         >
           {working ? <Spinner size={11} /> : <Icon name="info" size={11} />}
           <span>
-            {t('versions.lazyHint', { done: resolvedCount, total: ids.length })}
+            {t(paused ? 'versions.paused' : 'versions.lazyHint', {
+              done: resolvedCount,
+              total: ids.length,
+            })}
           </span>
         </footer>
       </aside>

@@ -22,7 +22,7 @@ export interface VirtualListProps<T> {
    */
   dynamic?: boolean
   /**
-   * Called with the index range currently mounted. Used for windowed fetching
+   * Called with the actual viewport range, excluding overscan. Used for windowed fetching
    * (e.g. resolving metadata only for rows the user can actually see).
    */
   onVisibleRange?: (range: { start: number; end: number }) => void
@@ -45,7 +45,7 @@ export function VirtualList<T>({
   onNearEnd,
   empty,
   dynamic = false,
-  onVisibleRange
+  onVisibleRange,
 }: VirtualListProps<T>): ReactNode {
   const scrollRef = useRef<HTMLDivElement>(null)
   const nearEndFired = useRef(false)
@@ -57,7 +57,7 @@ export function VirtualList<T>({
       const item = items[index]
       return item === undefined ? String(index) : keyOf(item, index)
     },
-    [items, keyOf]
+    [items, keyOf],
   )
 
   const virtualizer = useVirtualizer({
@@ -65,7 +65,7 @@ export function VirtualList<T>({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,
     overscan,
-    getItemKey
+    getItemKey,
   })
 
   useEffect(() => {
@@ -76,12 +76,12 @@ export function VirtualList<T>({
   const virtualItems = virtualizer.getVirtualItems()
   const last = virtualItems[virtualItems.length - 1]
 
-  const firstIndex = virtualItems[0]?.index ?? -1
-  const lastIndex = last?.index ?? -1
+  const firstIndex = virtualizer.range?.startIndex ?? -1
+  const lastIndex = virtualizer.range?.endIndex ?? -1
 
   useEffect(() => {
     if (lastIndex >= 0) onVisibleRange?.({ start: firstIndex, end: lastIndex })
-  }, [firstIndex, lastIndex, onVisibleRange])
+  }, [firstIndex, lastIndex, onVisibleRange, items])
 
   if (onNearEnd && last && last.index >= items.length - 4 && !nearEndFired.current) {
     nearEndFired.current = true
@@ -117,7 +117,7 @@ export function VirtualList<T>({
                 // Fixed height only in fixed mode; dynamic rows size themselves.
                 ...(dynamic ? {} : { height: rowHeight }),
                 transform: `translateY(${virtualRow.start}px)`,
-                contain: 'layout style paint'
+                contain: 'layout style paint',
               }}
             >
               {renderItem(item, virtualRow.index)}
