@@ -176,8 +176,10 @@ export const en = {
   'accounts.remove.failed': 'Could not remove the account',
   'accounts.remove.diskError':
     'The session directory could not be deleted, so the account has been kept. Check permissions on the local app data directory and retry.',
-  'accounts.remove.last': 'You will be signed out and can sign in with any Apple ID. Your credential storage choice is kept.',
-  'auth.existingSession': 'A session for {email} already uses this storage mode. Signing in updates that session without adding a duplicate.',
+  'accounts.remove.last':
+    'You will be signed out and can sign in with any Apple ID. Your credential storage choice is kept.',
+  'auth.existingSession':
+    'A session for {email} already uses this storage mode. Signing in updates that session without adding a duplicate.',
   'accounts.row.noSession': 'No session - sign in',
   'accounts.badge.active': 'Active',
   'accounts.badge.noSession': 'No session',
@@ -240,6 +242,14 @@ export const en = {
   'search.purchase.owned': 'You already own {name}',
 
   /* ---------------- versions ---------------- */
+  'versions.workers': 'Concurrency',
+  'versions.workersHelp':
+    'Concurrent version metadata lookups. Patched engines batch them in one ipatool process; older engines start one process per lookup.',
+  'versions.pause': 'Pause',
+  'versions.resume': 'Resume',
+  'versions.retry': 'Retry failed ({n})',
+  'versions.pool': 'Active {active} · Queued {pending}',
+  'versions.paused': 'Paused: {done}/{total} resolved so far. Resume to query visible versions only.',
   'versions.title': 'Version history',
   'versions.subtitle': '{name}',
   'versions.loading': 'Fetching available versions…',
@@ -252,9 +262,9 @@ export const en = {
   'versions.resolving': 'Resolving {done}/{total}…',
   'versions.resolved': 'Version names resolved',
   'versions.explain':
-    'ipatool lists versions as opaque external identifiers. Resolving calls get-version-metadata for each one to show the human version and release date; this is rate-limited and cached.',
+    'ipatool lists versions as opaque external identifiers. Patched engines resolve versions concurrently in one process, displaying each result and filling each free slot immediately; older engines use one command per version. Results are cached.',
   'versions.lazyHint':
-    'Resolving on demand: {done}/{total} resolved. Scroll to resolve more; closing stops it.',
+    '{done}/{total} resolved so far. Only visible versions are queried; scrolling cancels offscreen queries.',
   'versions.downloadThis': 'Download this version',
   'versions.select': 'Select version to download',
   'versions.useLatest': 'Latest version',
@@ -596,10 +606,26 @@ export const en = {
   'settings.about.node': 'Node',
   'settings.about.platform': 'Platform',
   'settings.about.upstream': 'ipatool upstream',
+  'appUpdate.title': 'Application update',
+  'appUpdate.help':
+    'Downloads and verifies the update here. macOS, the Windows single-file portable app and AppImage can replace and restart themselves after exit. Windows setup and deb use the system installer; Windows ZIP copies switch to the installed edition. Downloads start on request; ipatool engines are managed separately.',
+  'appUpdate.download': 'Download update',
+  'appUpdate.install': 'Install update',
+  'appUpdate.confirm':
+    'Pause downloads and save your work first. The app may quit, replace itself and restart, or open the system installer. Accounts and settings are preserved. Continue?',
+  'appUpdate.checking': 'Checking for updates…',
+  'appUpdate.downloading': 'Downloading update…',
+  'appUpdate.verifying': 'Verifying package…',
+  'appUpdate.installing': 'Preparing installation…',
+  'appUpdate.downloaded': 'Downloaded and verified. Installation requires your confirmation.',
+  'appUpdate.installerOpened':
+    'The system installer is open. Finish installation and reopen the app.',
+  'appUpdate.failed': 'Update failed',
+  'appUpdate.releaseNotes': 'Release notes',
   'settings.about.checkUpdate': 'Check for updates',
   'settings.about.autoCheck': 'Check for updates on launch',
   'settings.about.autoCheckHelp':
-    'Only asks GitHub for the newest tag; nothing is downloaded until you open the release page.',
+    'Checks the stable GUI release on startup. Download and installation each require your action.',
   'settings.about.updateAvailable': 'Version {version} is available',
   'settings.about.updateLatest': 'You are on the latest version',
   'settings.about.updateNone': 'Update checks are not configured for this build',

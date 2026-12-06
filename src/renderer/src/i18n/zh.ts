@@ -233,6 +233,14 @@ export const zh: Dict = {
   'search.purchase.owned': '你已拥有 {name}',
 
   /* ---------------- versions ---------------- */
+  'versions.workers': '查询并发',
+  'versions.workersHelp':
+    '同时查询版本元数据的数量上限。补丁引擎会在一个 ipatool 进程内批量查询；旧引擎仍会为每项启动一个进程。',
+  'versions.pause': '暂停查询',
+  'versions.resume': '继续查询',
+  'versions.retry': '重试失败项（{n}）',
+  'versions.pool': '进行中 {active} · 排队 {pending}',
+  'versions.paused': '已暂停，累计已解析 {done}/{total}。继续后仅查询当前可见版本。',
   'versions.title': '版本历史',
   'versions.subtitle': '{name}',
   'versions.loading': '正在获取可用版本…',
@@ -245,8 +253,8 @@ export const zh: Dict = {
   'versions.resolving': '解析中 {done}/{total}…',
   'versions.resolved': '版本号解析完成',
   'versions.explain':
-    'ipatool 返回的版本是不透明的外部标识符。解析会逐个调用 get-version-metadata 取得可读版本号和发布日期；已做并发限制和缓存。',
-  'versions.lazyHint': '按需解析中：{done}/{total}。向下滚动继续解析；关闭窗口立即停止。',
+    'ipatool 返回的版本是不透明的外部标识符。补丁引擎在一个进程内并发解析，完成一项就显示并补入下一项；旧引擎逐项调用。结果会缓存。',
+  'versions.lazyHint': '累计已解析 {done}/{total}。仅查询当前可见版本；滚动会取消离屏查询。',
   'versions.downloadThis': '下载此版本',
   'versions.select': '选择要下载的版本',
   'versions.useLatest': '最新版本',
@@ -566,10 +574,25 @@ export const zh: Dict = {
   'settings.about.node': 'Node',
   'settings.about.platform': '平台',
   'settings.about.upstream': 'ipatool 上游',
+  'appUpdate.title': '应用更新',
+  'appUpdate.help':
+    '更新包在应用内下载并校验。macOS、Windows 单文件便携版和 AppImage 可在退出后替换并重启；Windows 安装版和 deb 使用系统安装流程，Windows ZIP 便携版会转为安装版。下载由你主动开始，ipatool 引擎单独管理。',
+  'appUpdate.download': '下载更新',
+  'appUpdate.install': '安装更新',
+  'appUpdate.confirm':
+    '安装前请暂停下载任务并保存当前操作。应用可能退出、替换并重新打开；安装版可能显示系统安装程序。账户与设置会保留。是否继续？',
+  'appUpdate.checking': '正在检查更新…',
+  'appUpdate.downloading': '正在下载更新…',
+  'appUpdate.verifying': '正在校验安装包…',
+  'appUpdate.installing': '正在准备安装…',
+  'appUpdate.downloaded': '下载完成，校验通过。安装由你确认后开始。',
+  'appUpdate.installerOpened': '已打开系统安装程序，请完成安装后重新打开应用。',
+  'appUpdate.failed': '更新失败',
+  'appUpdate.releaseNotes': '查看发布说明',
   'settings.about.checkUpdate': '检查更新',
   'settings.about.autoCheck': '启动时检查更新',
   'settings.about.autoCheckHelp':
-    '只向 GitHub 查询最新版本号，不会自动下载；确认后打开 Releases 页面。',
+    '启动时只查询 GUI 正式版；下载与安装分别由你确认。',
   'settings.about.updateAvailable': '有新版本 {version}',
   'settings.about.updateLatest': '已经是最新版本',
   'settings.about.updateNone': '当前构建未配置更新检查',

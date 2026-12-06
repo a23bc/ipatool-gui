@@ -212,9 +212,22 @@ jobs:
           # appimagetool generates this when zsyncmake is installed; fall back
           # to zsyncmake directly so a missing helper cannot silently drop it.
           if [ ! -f "${APPIMAGE}.zsync" ]; then
-            zsyncmake -u "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${NAME}.zsync" \
+            zsyncmake -u "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${NAME}" \
               -o "${APPIMAGE}.zsync" "$APPIMAGE"
           fi
+          # Some appimagetool versions put the sidecar URL in its own URL field.
+          # Keep binary block checksums unchanged; URL points to the payload.
+          APPIMAGE_PATH="$APPIMAGE" node --input-type=module - <<'NODE'
+          import fs from 'node:fs';
+          const file = process.env.APPIMAGE_PATH + '.zsync';
+          const data = fs.readFileSync(file);
+          const split = data.indexOf(Buffer.from('\n\n'));
+          if (split < 0) throw new Error('Invalid zsync header');
+          const url = 'https://github.com/' + process.env.GITHUB_REPOSITORY + '/releases/download/' + process.env.GITHUB_REF_NAME + '/' + process.env.APPIMAGE_PATH.split('/').pop();
+          const header = data.subarray(0, split).toString('utf8').replace(/^URL:.*$/m, 'URL: ' + url);
+          if (!header.split('\n').includes('URL: ' + url)) throw new Error('Missing zsync URL');
+          fs.writeFileSync(file, Buffer.concat([Buffer.from(header), data.subarray(split)]));
+          NODE
           ls -lh "$APPIMAGE" "${APPIMAGE}.zsync"
 
       # macOS: turn the unpacked .app into a single runnable archive.
@@ -230,6 +243,29 @@ jobs:
           OUT="release/ipatool-gui-${VERSION}-mac-${{ matrix.arch }}.app.tar.gz"
           tar -czf "$OUT" -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
           echo "packaged $OUT from $APP_DIR"
+
+      # The in-app updater downloads the architecture-matched DMG. Build it
+      # directly from the signed app bundle; this does not need to mount a disk
+      # image, which is unavailable on some hosted macOS runners.
+      - name: Package the .app as an update DMG
+        if: matrix.platform == 'mac'
+        run: |
+          APP_DIR="$(find release -maxdepth 2 -name '*.app' -type d -print -quit)"
+          if [ -z "$APP_DIR" ]; then
+            echo "::error::electron-builder produced no .app directory"
+            exit 1
+          fi
+          VERSION="$(node -p "require('./package.json').version")"
+          STAGE=release/dmg-stage
+          mkdir -p "$STAGE"
+          ditto "$APP_DIR" "$STAGE/$(basename "$APP_DIR")"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create \
+            -volname "IPATool GUI ${VERSION}" \
+            -srcfolder "$STAGE" \
+            -ov -format UDZO \
+            "release/ipatool-gui-${VERSION}-mac-${{ matrix.arch }}.dmg"
+          rm -rf "$STAGE"
 
       # The only look anyone gets at the macOS bundle: nobody on this project
       # owns a Mac, so this records what codesign and Gatekeeper make of the

@@ -36,7 +36,7 @@ the official GitHub releases and verifies the published SHA-256.
 | | |
 | --- | --- |
 | **Search** | Keyword / Bundle ID, platform filter, app icons, search history |
-| **Version history** | Full version list; download any specific version |
+| **Version history** | Query only visible versions, adjustable concurrency, immediate results, pause/resume and retry; download any specific version |
 | **Purchases** | Paginated apps owned by your Apple ID; multi-select batch download |
 | **Download queue** | Parallel downloads, true pause/resume (HTTP Range), retry, reorder, speed & ETA, persists across restarts |
 | **Multi-account** | Several Apple IDs side by side with one-click switching and isolated sessions |
@@ -62,9 +62,11 @@ Download the build for your platform from
 
 ### macOS
 
+Download the matching `.dmg` (**arm64** for Apple silicon, **x64** for Intel), open it, and drag **IPATool GUI** into **Applications**. A `.app.tar.gz` archive is also available.
+
 Builds are **ad-hoc signed and not notarized**. On first open, Gatekeeper may say
 **“IPATool GUI” is damaged and can’t be opened** — the file is **not** corrupt;
-it simply has not been notarized. After extracting, run this once:
+it simply has not been notarized. After installing, run this once:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/IPATool GUI.app"
@@ -98,6 +100,12 @@ Open **Settings → ipatool engine → Engine versions by module** to choose a d
 
 The picker keeps four sources distinct: upstream official releases, unpatched **Nightly**, **Nightly Patch** (upstream `main` plus our credential-storage patch), and **Stable Patch** (an upstream release plus that patch). The three project-built channels come from [a23bc/ipatool-nightly](https://github.com/a23bc/ipatool-nightly). Patch builds show their source and build details; select the channel and update it explicitly. Builds are cached separately, and running tasks keep the executable they started with. Engine selection by module lets you test upstream regressions or compare versions without changing every operation at once.
 
+### Resolve historical versions
+
+Version history queries only rows currently in view, including partially visible rows. Choose 1–8 concurrent lookups, pause/resume, or retry failures. Results appear as each lookup finishes and remain cached while browsing; the resolved count is cumulative. Scrolling cancels queries for rows that leave the viewport.
+
+Current **Stable Patch** and **Nightly Patch** builds keep one ipatool process running and fill each free query slot immediately. Update the version-history module's engine explicitly to enable this; upstream and older engines fall back to their available commands. A GUI update does not replace your chosen engine.
+
 ### Independent encrypted credential storage
 
 In **Settings → Account**, choose **Independent encrypted storage** to use a separate, encrypted credential/session file per account. This requires **Stable Patch** or **Nightly Patch** for the default engine and every module override; incompatible engines are blocked. It can reduce repeated macOS Keychain prompts because ipatool reads the encrypted session file directly.
@@ -124,7 +132,7 @@ Package:
 
 ```bash
 npm run dist:win     # Windows NSIS + portable exe + portable zip
-npm run dist:mac     # macOS (unsigned)
+npm run dist:mac     # macOS (ad-hoc signed, not notarized)
 npm run dist:linux   # AppImage + deb
 ```
 
@@ -148,7 +156,7 @@ Worth knowing (details in the docs):
 - **Pause is real pause** — uses ipatool’s HTTP Range resume, not cancel-and-restart.
 - **Credentials are never stored in plaintext** — OS keychain / `safeStorage`; refused rather than written when unavailable.
 - **Independent encrypted storage is optional** — per-account encrypted sessions can reduce repeated Keychain access prompts, with patched unofficial engines and additional recovery/maintenance tradeoffs.
-- **No silent auto-update** — the app can check for a newer release on launch, but it only shows a prompt and opens the release page; unsigned binaries are never downloaded or installed automatically.
+- **Updates require your action** — Settings → About can check, download and verify a GUI update inside the app. Installation requires a second confirmation. Writable macOS, AppImage and Windows single-file portable installations can replace and restart themselves; Windows setup and Linux deb use their system installers. Windows ZIP copies use the setup installer. macOS builds remain ad-hoc signed and not notarized; systems may still request authorization. Engine channels are checked separately, and custom Nightly builds are never compared with upstream stable releases.
 
 ---
 

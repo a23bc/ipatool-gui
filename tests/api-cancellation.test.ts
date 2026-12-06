@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   release: vi.fn(),
   finish: null as ((value: RunOutcome) => void) | null,
   kill: vi.fn(),
+  input: { write: vi.fn(), end: vi.fn() },
 }))
 
 vi.mock('@main/engine', () => ({
@@ -18,7 +19,10 @@ vi.mock('@main/engine', () => ({
   },
 }))
 vi.mock('@main/settings', () => ({ settingsStore: { getInternal: () => ({ verbose: false }) } }))
-vi.mock('@main/credential-protocol', () => ({ requireEncryptedSessionEngine: vi.fn(async () => {}) }))
+vi.mock('@main/credential-protocol', () => ({
+  requireEncryptedSessionEngine: vi.fn(async () => {}),
+  supportsEngineCommand: vi.fn(async () => false),
+}))
 vi.mock('@main/accounts', () => ({
   accounts: {
     acquire: vi.fn(async () => {
@@ -35,6 +39,7 @@ vi.mock('@main/accounts', () => ({
 }))
 vi.mock('@main/runner', () => ({
   startProcess: vi.fn((_binary: string, options: RunOptions) => {
+    options.onInput?.(state.input)
     for (const stream of ['stdout', 'stderr'] as const) {
       for (const line of (state.outcome?.[stream] ?? '').split('\n').filter(Boolean)) {
         options.onLine?.(line, stream, false)
@@ -55,9 +60,10 @@ vi.mock('@main/runner', () => ({
 import { IpatoolApi } from '@main/api'
 import { accounts } from '@main/accounts'
 import { engineManager } from '@main/engine'
-import { requireEncryptedSessionEngine } from '@main/credential-protocol'
+import { requireEncryptedSessionEngine, supportsEngineCommand } from '@main/credential-protocol'
 import { startProcess } from '@main/runner'
 import { taskRegistry } from '@main/tasks'
+import { MetadataPoolInput } from '@main/metadata-pool'
 
 const outcome = (overrides: Partial<RunOutcome> = {}): RunOutcome => ({
   code: 0,
@@ -93,6 +99,36 @@ function payload(value: Record<string, unknown>): void {
 }
 
 describe('typed API results and error propagation', () => {
+  it('keeps one encrypted process for changing metadata queues and streams pool status and items', async () => {
+    vi.mocked(supportsEngineCommand).mockResolvedValueOnce(true)
+    state.encrypted = true
+    const controller = new AbortController()
+    const input = new MetadataPoolInput(['a', 'b'])
+    const onItem = vi.fn(), onState = vi.fn()
+    const pending = new IpatoolApi().getVersionMetadataPool({ appId: 42 }, input, 'iphone', 8, controller.signal, onItem, onState)
+    await vi.waitFor(() => expect(startProcess).toHaveBeenCalledOnce())
+    const options = vi.mocked(startProcess).mock.calls[0]![1]
+    expect(options.args[0]).toBe('get-version-metadata-pool')
+    expect(options.sessionKeyInput).toHaveLength(43)
+    expect(options.timeoutMs).toBeUndefined()
+    input.update(['b', 'c'])
+    options.onLine!('{"metadataActive":["b"],"metadataQueued":["c"]}', 'stdout', false)
+    options.onLine!('{"externalVersionID":"c","displayVersion":"3"}', 'stdout', false)
+    options.onLine!('{"externalVersionID":"c","displayVersion":"duplicate"}', 'stdout', false)
+    options.onLine!('{"externalVersionID":"unrequested","displayVersion":"other"}', 'stdout', false)
+    expect(onState).toHaveBeenCalledExactlyOnceWith({ active: ['b'], queued: ['c'] })
+    expect(onItem).toHaveBeenCalledOnce()
+    expect(onItem.mock.calls[0]![0].externalVersionID).toBe('c')
+    input.update(null)
+    expect(state.input.end).toHaveBeenCalledOnce()
+    state.finish!(outcome())
+    const result = await pending
+    expect(result?.items.map((item) => item.externalVersionID)).toEqual(['c'])
+    expect(accounts.acquire).toHaveBeenCalledOnce()
+    expect(state.release).toHaveBeenCalledOnce()
+    expect(state.input.write).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps login and its 2FA retry on the encrypted protocol', async () => {
     state.encrypted = true
     payload({ name: 'Synthetic', email: 'synthetic@example.invalid' })
@@ -173,6 +209,113 @@ describe('typed API results and error propagation', () => {
     payload({ externalVersionIdentifiers: [] })
     expect(await api.listVersions({ bundleID: 'com.example.app' }, 'macos')).toMatchObject({
       latestExternalVersionID: undefined,
+    })
+  })
+
+  it('streams completed items before exit, ignores diagnostics and duplicates, and returns items in requested order', async () => {
+    vi.mocked(supportsEngineCommand).mockResolvedValueOnce(true)
+    const received = vi.fn()
+    let settled = false
+    const pending = new IpatoolApi().getVersionMetadataBatch(
+      { appId: 42 }, ['slow', 'fast'], 'iphone', 8, undefined, received,
+    ).finally(() => { settled = true })
+    await vi.waitFor(() => expect(startProcess).toHaveBeenCalledOnce())
+    const options = vi.mocked(startProcess).mock.calls[0]![1]
+    const emit = (event: Record<string, unknown>) => options.onLine?.(JSON.stringify(event), 'stdout', false)
+    emit({ externalVersionID: 'fast', message: 'resolving' })
+    emit({ externalVersionID: 'foreign', displayVersion: '9.0' })
+    expect(received).not.toHaveBeenCalled()
+    emit({ externalVersionID: 'fast', displayVersion: '2.0' })
+    expect(received).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ externalVersionID: 'fast', displayVersion: '2.0' }))
+    expect(settled).toBe(false)
+    expect(state.release).not.toHaveBeenCalled()
+    emit({ externalVersionID: 'fast', displayVersion: 'duplicate' })
+    emit({ externalVersionID: 'slow', itemError: 'unavailable' })
+    expect(received).toHaveBeenCalledTimes(2)
+    state.finish!(outcome())
+    await expect(pending).resolves.toMatchObject({ items: [
+      { externalVersionID: 'slow', error: 'unavailable' },
+      { externalVersionID: 'fast', displayVersion: '2.0' },
+    ] })
+    expect(state.release).toHaveBeenCalledOnce()
+  })
+
+  it('stops streaming items after cancellation even if the child emits more output', async () => {
+    vi.mocked(supportsEngineCommand).mockResolvedValueOnce(true)
+    const received = vi.fn()
+    const controller = new AbortController()
+    const pending = new IpatoolApi().getVersionMetadataBatch({ appId: 42 }, ['a', 'b'], 'iphone', 2, controller.signal, received)
+    await vi.waitFor(() => expect(startProcess).toHaveBeenCalledOnce())
+    const options = vi.mocked(startProcess).mock.calls[0]![1]
+    options.onLine?.(JSON.stringify({ externalVersionID: 'a', displayVersion: '1.0' }), 'stdout', false)
+    controller.abort()
+    options.onLine?.(JSON.stringify({ externalVersionID: 'b', displayVersion: '2.0' }), 'stdout', false)
+    expect(received).toHaveBeenCalledOnce()
+    state.finish!(outcome({ code: null, killed: true, signal: 'SIGTERM' }))
+    await expect(pending).rejects.toThrow()
+    expect(state.release).toHaveBeenCalledOnce()
+  })
+
+  it('detects unsupported batch engines so the renderer can use individual metadata calls', async () => {
+    await expect(
+      new IpatoolApi().getVersionMetadataBatch({ appId: 42 }, ['1', '2'], 'ipad', 8),
+    ).resolves.toBeNull()
+    expect(supportsEngineCommand).toHaveBeenCalledWith('/ipatool', 'get-version-metadata-batch')
+    expect(accounts.acquire).not.toHaveBeenCalled()
+    expect(startProcess).not.toHaveBeenCalled()
+  })
+
+  it('parses ordered batch metadata and item-level errors from one engine invocation', async () => {
+    vi.mocked(supportsEngineCommand).mockResolvedValueOnce(true)
+    state.outcome = outcome({
+      stdout: [
+        JSON.stringify({ level: 'info', success: true, externalVersionID: '1', displayVersion: '1.0' }),
+        JSON.stringify({ level: 'info', success: true, externalVersionID: '2', itemError: 'not available' }),
+      ].join('\n'),
+    })
+    await expect(
+      new IpatoolApi().getVersionMetadataBatch({ appId: 42 }, ['1', '2'], 'ipad', 2),
+    ).resolves.toEqual({
+      items: [
+        { externalVersionID: '1', displayVersion: '1.0', releaseDate: undefined, error: undefined },
+        { externalVersionID: '2', displayVersion: '', releaseDate: undefined, error: 'not available' },
+      ],
+    })
+    expect(startProcess).toHaveBeenCalledOnce()
+    expect(vi.mocked(startProcess).mock.calls[0]![1].args).toEqual([
+      'get-version-metadata-batch',
+      '-i',
+      '42',
+      '--external-version-id',
+      '1',
+      '--external-version-id',
+      '2',
+      '--concurrency',
+      '2',
+      '--platform',
+      'ipad',
+      '--format',
+      'json',
+      '--non-interactive',
+    ])
+  })
+
+  it('marks a missing batch result as failed instead of assigning another version’s metadata', async () => {
+    vi.mocked(supportsEngineCommand).mockResolvedValueOnce(true)
+    state.outcome = outcome({
+      stdout: JSON.stringify({ level: 'info', success: true, externalVersionID: 'other', displayVersion: '9.9' }),
+    })
+    await expect(
+      new IpatoolApi().getVersionMetadataBatch({ appId: 42 }, ['requested'], 'ipad', 1),
+    ).resolves.toEqual({
+      items: [
+        {
+          externalVersionID: 'requested',
+          displayVersion: '',
+          releaseDate: undefined,
+          error: 'The engine returned no metadata for this version',
+        },
+      ],
     })
   })
 

@@ -3,6 +3,7 @@ import { useUiStore } from '@renderer/store/ui'
 import { useAppStore } from '@renderer/store/app'
 import { Icon, Spinner } from '@renderer/components/Icon'
 import { Field, Section, SettingsDisclosure, Toggle } from '@renderer/components/SettingsControls'
+import { AppUpdatePanel } from '@renderer/components/AppUpdatePanel'
 import { useSettingsSave } from './useSettingsSave'
 
 export function AboutSettings(): ReactNode {
@@ -37,6 +38,8 @@ export function AboutSettings(): ReactNode {
           ) : null}
         </div>
       </Field>
+
+      <AppUpdatePanel />
 
       <Toggle
         checked={settings.autoCheckUpdates}

@@ -46,6 +46,21 @@ beforeEach(() => {
 })
 
 describe('checkAppUpdate', () => {
+  it.each([{ draft: true }, { prerelease: true }, { tag_name: 'v0.9.0-nightly.1' }])(
+    'does not offer draft or prerelease API results: %o',
+    async (fields) => {
+      const update = await load('a23bc/ipatool-gui')
+      mocks.fetchJson.mockResolvedValue({ tag_name: 'v0.9.0', ...fields })
+      mocks.fetchText.mockRejectedValue(new Error('no published release'))
+      expect((await update.checkAppUpdate()).hasUpdate).toBe(false)
+    },
+  )
+  it('rejects a prerelease version from the web fallback', async () => {
+    const update = await load('a23bc/ipatool-gui')
+    mocks.fetchJson.mockRejectedValue(new Error('offline'))
+    mocks.fetchText.mockResolvedValue({ text: '', url: 'https://github.com/a23bc/ipatool-gui/releases/tag/v0.5.0-rc1' })
+    expect((await update.checkAppUpdate()).hasUpdate).toBe(false)
+  })
   it('reports not configured when the build has no repo slug', async () => {
     const update = await load('')
     expect(update.updateCheckAvailable()).toBe(false)

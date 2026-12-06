@@ -31,6 +31,8 @@ import type {
   StoreApp,
   TaskKind,
   VersionMetadata,
+  VersionMetadataBatchItem,
+  VersionMetadataBatchResult,
   VersionsResult
 } from '../shared/types'
 import {
@@ -43,6 +45,8 @@ import {
   revokeArgs,
   searchArgs,
   versionMetadataArgs,
+  versionMetadataBatchArgs,
+  versionMetadataPoolArgs,
   withGlobals,
   type AppSelector
 } from '../shared/ipatool/args'
@@ -68,10 +72,11 @@ import {
 import { secretValuesFromArgs } from '../shared/redact'
 import { accounts } from './accounts'
 import { engineManager } from './engine'
-import { requireEncryptedSessionEngine } from './credential-protocol'
+import { requireEncryptedSessionEngine, supportsEngineCommand } from './credential-protocol'
 import { settingsStore } from './settings'
 import { taskRegistry } from './tasks'
-import { startProcess, type RunOutcome, type StreamName } from './runner'
+import { startProcess, type ProcessInput, type RunOutcome, type StreamName } from './runner'
+import type { MetadataPoolInput } from './metadata-pool'
 
 export class ApiError extends Error {
   constructor(
@@ -91,6 +96,8 @@ interface ExecuteOptions {
   kind: TaskKind
   label: string
   args: string[]
+  /** Pin a multi-step operation to the engine already capability-checked. */
+  binary?: string
   /**
    * Account to run as. Omitted means the active one.
    *
@@ -120,6 +127,9 @@ interface ExecuteOptions {
   /** Raw stream chunks, used by `download` for progress parsing. */
   onChunk?: (text: string, stream: StreamName) => void
   onProgress?: (sample: ProgressSample) => void
+  /** Parsed JSON events are delivered before the command exits. */
+  onEvent?: (event: ZerologEvent) => void
+  onInput?: (input: ProcessInput) => void
   /**
    * Reports the task id the moment it is allocated, so a caller (the download
    * queue) can cancel the process before the promise settles.
@@ -220,7 +230,7 @@ export class IpatoolApi {
   /** Runs one ipatool invocation end-to-end and returns its parsed output. */
   private async execute(options: ExecuteOptions): Promise<ExecuteResult> {
     options.signal?.throwIfAborted()
-    const binary = await engineManager.ensure(options.kind, options.args)
+    const binary = options.binary ?? (await engineManager.ensure(options.kind, options.args))
     options.signal?.throwIfAborted()
     const settings = settingsStore.getInternal()
 
@@ -263,6 +273,7 @@ export class IpatoolApi {
       const running = startProcess(binary, {
         args,
         sessionKeyInput: lease.encryptedSession ? lease.passphrase : undefined,
+        onInput: options.onInput,
         cwd: options.cwd,
         timeoutMs: options.timeoutMs,
         secrets,
@@ -286,6 +297,7 @@ export class IpatoolApi {
                     ? 'debug'
                     : 'info'
             taskRegistry.log(taskId, { stream, level, text: line })
+            options.onEvent?.(event)
           } else {
             textLines.push(line)
             taskRegistry.log(taskId, { stream, level: stream === 'stderr' ? 'warn' : 'info', text: line })
@@ -521,7 +533,8 @@ export class IpatoolApi {
   async getVersionMetadata(
     selector: AppSelector,
     externalVersionID: string,
-    platform?: Platform
+    platform?: Platform,
+    signal?: AbortSignal
   ): Promise<VersionMetadata> {
     const result = await this.execute({
       kind: 'metadata',
@@ -531,6 +544,7 @@ export class IpatoolApi {
         externalVersionID,
         platform: platform ?? settingsStore.getInternal().defaultPlatform
       }),
+      signal,
       timeoutMs: 90_000
     })
     const success = this.assertSuccess(result, 'Could not read version metadata')
@@ -539,6 +553,104 @@ export class IpatoolApi {
       displayVersion: readString(success, 'displayVersion'),
       releaseDate: readString(success, 'releaseDate') || undefined
     }
+  }
+
+  async getVersionMetadataBatch(
+    selector: AppSelector,
+    externalVersionIDs: string[],
+    platform?: Platform,
+    concurrency = 8,
+    signal?: AbortSignal,
+    onItem?: (item: VersionMetadataBatchItem) => void,
+  ): Promise<VersionMetadataBatchResult | null> {
+    const binary = await this.executeBatchProbe(signal)
+    if (!binary) return null
+    const requested = new Set(externalVersionIDs)
+    const received = new Map<string, VersionMetadataBatchItem>()
+    const result = await this.execute({
+      kind: 'metadata',
+      label: 'Version metadata batch (' + externalVersionIDs.length + ')',
+      binary,
+      args: versionMetadataBatchArgs({
+        ...selector,
+        externalVersionIDs,
+        platform: platform ?? settingsStore.getInternal().defaultPlatform,
+        concurrency,
+      }),
+      signal,
+      timeoutMs: 90_000,
+      onEvent: (event) => {
+        const id = readString(event, 'externalVersionID')
+        if (signal?.aborted || !requested.has(id) || received.has(id)) return
+        const error = readString(event, 'itemError') || undefined
+        const displayVersion = readString(event, 'displayVersion')
+        // Ignore unrelated diagnostic events that happen to mention a version ID.
+        if (!error && !displayVersion) return
+        const item = {
+          externalVersionID: id,
+          displayVersion,
+          releaseDate: readString(event, 'releaseDate') || undefined,
+          error,
+        }
+        received.set(id, item)
+        onItem?.(item)
+      },
+    })
+    this.assertSuccess(result, 'Could not read version metadata batch')
+    const items = externalVersionIDs.map(
+      (id) => received.get(id) ?? {
+        externalVersionID: id,
+        displayVersion: '',
+        releaseDate: undefined,
+        error: 'The engine returned no metadata for this version',
+      },
+    )
+    return { items }
+  }
+
+  async getVersionMetadataPool(
+    selector: AppSelector,
+    input: MetadataPoolInput,
+    platform: Platform | undefined,
+    concurrency: number,
+    signal: AbortSignal,
+    onItem: (item: VersionMetadataBatchItem) => void,
+    onState: (state: { active: string[]; queued: string[] }) => void,
+  ): Promise<VersionMetadataBatchResult | null> {
+    const binary = await this.executeBatchProbe(signal, 'get-version-metadata-pool')
+    if (!binary) return null
+    const received = new Map<string, VersionMetadataBatchItem>()
+    const result = await this.execute({
+      kind: 'metadata', label: 'Version metadata pool', binary, signal,
+      args: versionMetadataPoolArgs({ ...selector, platform: platform ?? settingsStore.getInternal().defaultPlatform, concurrency }),
+      onInput: (pipe) => input.connect(pipe),
+      onEvent: (event) => {
+        if (signal.aborted) return
+        if (Array.isArray(event.metadataActive) && Array.isArray(event.metadataQueued)) {
+          onState({ active: readStringArray(event, 'metadataActive'), queued: readStringArray(event, 'metadataQueued') })
+          return
+        }
+        const id = readString(event, 'externalVersionID')
+        if (!input.requested.has(id) || received.has(id)) return
+        const error = readString(event, 'itemError') || undefined
+        const displayVersion = readString(event, 'displayVersion')
+        if (!error && !displayVersion) return
+        const item = { externalVersionID: id, displayVersion, releaseDate: readString(event, 'releaseDate') || undefined, error }
+        received.set(id, item)
+        onItem(item)
+      },
+    })
+    this.assertSuccess(result, 'Could not read version metadata pool')
+    return { items: [...received.values()] }
+  }
+
+  private async executeBatchProbe(signal?: AbortSignal, command = 'get-version-metadata-batch'): Promise<string | null> {
+    signal?.throwIfAborted()
+    const binary = await engineManager.ensure('metadata', ['get-version-metadata'])
+    signal?.throwIfAborted()
+    const supported = await supportsEngineCommand(binary, command)
+    signal?.throwIfAborted()
+    return supported ? binary : null
   }
 
   async listPurchases(page = 1, maxResults?: number, platform?: Platform): Promise<PurchasesResult> {

@@ -30,7 +30,10 @@ import type {
   Settings,
   TaskRecord,
   UpdateCheckResult,
+  AppUpdateState,
   VersionMetadata,
+  VersionMetadataBatchItem,
+  VersionMetadataBatchResult,
   VersionsResult,
   PurchaseOutcome,
 } from './types'
@@ -53,6 +56,10 @@ export const IPC = Object.freeze({
   EngineSelections: 'engine:selections',
   EnginePrepare: 'engine:prepare',
   AppCheckUpdate: 'app:check-update',
+  AppUpdateState: 'app:update-state',
+  AppDownloadUpdate: 'app:download-update',
+  AppCancelUpdate: 'app:cancel-update',
+  AppInstallUpdate: 'app:install-update',
 
   AuthLogin: 'auth:login',
   AuthAccount: 'auth:account',
@@ -71,6 +78,10 @@ export const IPC = Object.freeze({
   StoreSearch: 'store:search',
   StoreVersions: 'store:versions',
   StoreVersionMetadata: 'store:version-metadata',
+  StoreVersionMetadataBatch: 'store:version-metadata-batch',
+  StoreVersionMetadataPool: 'store:version-metadata-pool',
+  StoreUpdateMetadataPool: 'store:update-metadata-pool',
+  StoreCancelMetadata: 'store:cancel-metadata',
   StorePurchases: 'store:purchases',
   StorePurchase: 'store:purchase',
 
@@ -175,10 +186,9 @@ export interface EventPayloadMap {
   'queue:item-finished': QueueItem
   'system:theme': 'light' | 'dark'
   'window:maximized': boolean
-  'update:state': {
-    state: 'idle' | 'checking' | 'available' | 'error'
-    info: UpdateCheckResult | null
-  }
+  'update:state': AppUpdateState
+  'store:version-metadata-item': { requestId: string; item: VersionMetadataBatchItem }
+  'store:version-metadata-pool-state': { requestId: string; active: string[]; queued: string[] }
 }
 
 export type EventChannel = keyof EventPayloadMap
@@ -217,6 +227,10 @@ export interface RendererApi {
   /** Compares the running ipatool with published releases. */
   checkEngineUpdate(): Promise<EngineUpdateCheck>
   checkAppUpdate(): Promise<UpdateCheckResult>
+  getAppUpdateState(): Promise<AppUpdateState>
+  downloadAppUpdate(): Promise<AppUpdateState>
+  cancelAppUpdate(): Promise<void>
+  installAppUpdate(): Promise<AppUpdateState>
 
   /* --- accounts --------------------------------------------------- */
   /**
@@ -256,11 +270,28 @@ export interface RendererApi {
   /* --- store ------------------------------------------------------ */
   search(request: SearchRequest): Promise<Operation<SearchResult>>
   listVersions(selector: AppSelector, platform?: Platform): Promise<Operation<VersionsResult>>
+  cancelVersionMetadata(requestIds: string[]): Promise<void>
   getVersionMetadata(
     selector: AppSelector,
     externalVersionID: string,
     platform?: Platform,
+    requestId?: string,
   ): Promise<Operation<VersionMetadata>>
+  getVersionMetadataBatch(
+    selector: AppSelector,
+    externalVersionIDs: string[],
+    platform?: Platform,
+    concurrency?: number,
+    requestId?: string,
+  ): Promise<Operation<VersionMetadataBatchResult | null>>
+  getVersionMetadataPool(
+    selector: AppSelector,
+    externalVersionIDs: string[],
+    platform: Platform | undefined,
+    concurrency: number,
+    requestId: string,
+  ): Promise<Operation<VersionMetadataBatchResult | null>>
+  updateVersionMetadataPool(requestId: string, externalVersionIDs: string[] | null): Promise<boolean>
   listPurchases(request?: PurchasesRequest): Promise<Operation<PurchasesResult>>
   purchase(selector: AppSelector, platform?: Platform): Promise<Operation<PurchaseOutcome>>
 

@@ -8,6 +8,7 @@
  *   pipe. Closing it guarantees we can never deadlock on a hidden prompt; every
  *   value ipatool might ask for is instead passed as an explicit flag. The
  *   opt-in encrypted-session protocol writes its one-shot key then closes stdin.
+ *   The metadata pool explicitly keeps the pipe open for bounded queue updates.
  *
  * - **`\r` is a separator, not whitespace.** The download progress bar rewrites
  *   one line with carriage returns, so splitting only on `\n` would hand the UI
@@ -29,11 +30,17 @@ import { redactText } from '../shared/redact'
 import { childEnvPath, isWindows } from './paths'
 
 export type StreamName = 'stdout' | 'stderr'
+export interface ProcessInput {
+  write(text: string): void
+  end(): void
+}
 
 export interface RunOptions {
   args: string[]
   /** One-shot encrypted-session key pipe. Never included in argv or environment. */
   sessionKeyInput?: string
+  /** Opt-in metadata queue transport, after the fixed-length session key. */
+  onInput?: (input: ProcessInput) => void
   /** Working directory for the child process. */
   cwd?: string
   /** Extra environment variables (merged over the defaults). */
@@ -278,7 +285,14 @@ export function startProcess(binary: string, options: RunOptions): RunningProces
     // Never let ipatool wait on stdin: closing it turns any hidden prompt into
     // an immediate, diagnosable error instead of a hang.
     child.stdin?.on('error', () => {})
-    child.stdin?.end(options.sessionKeyInput)
+    if (options.onInput && child.stdin) {
+      const input = child.stdin
+      if (options.sessionKeyInput) input.write(options.sessionKeyInput)
+      options.onInput({
+        write: (text) => { if (!input.destroyed && !input.writableEnded) input.write(text) },
+        end: () => { if (!input.destroyed && !input.writableEnded) input.end() },
+      })
+    } else child.stdin?.end(options.sessionKeyInput)
 
     child.stdout?.on('data', (chunk: Buffer) => {
       const pushed = stdoutBuffer.push(chunk)

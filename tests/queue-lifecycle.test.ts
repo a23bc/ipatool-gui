@@ -82,6 +82,34 @@ afterEach(() => {
 const enqueue = () => queue.enqueue([{ appId: 42, bundleID: 'com.example.app', name: 'App' }])[0]!
 const started = (count = 1) => vi.waitFor(() => expect(state.calls).toHaveLength(count))
 
+describe('GUI update queue hold', () => {
+  it('holds newly queued jobs until every update hold is released', async () => {
+    const release = queue.holdForUpdate()
+    const releaseSecond = queue.holdForUpdate()
+    enqueue()
+    queue.setConcurrency(4)
+    expect(queue.snapshot().active).toBe(0)
+    expect(queue.snapshot().items[0]?.state).toBe('queued')
+    release()
+    release()
+    expect(queue.snapshot().active).toBe(0)
+    releaseSecond()
+    await started()
+    expect(queue.snapshot().active).toBe(1)
+    state.calls[0]!.resolve({ output: '', purchased: false })
+  })
+  it('refuses to prepare an update while a download still owns its slot', async () => {
+    const id = enqueue()
+    await started()
+    expect(() => queue.holdForUpdate()).toThrow('Pause active downloads')
+    await queue.control(id, 'pause')
+    expect(() => queue.holdForUpdate()).toThrow('Pause active downloads')
+    state.calls[0]!.reject(new Error('canceled'))
+    await vi.waitFor(() => expect(queue.snapshot().active).toBe(0))
+    queue.holdForUpdate()()
+  })
+})
+
 describe('account removal queue cleanup', () => {
   it('pins legacy rows to their resumed account before an account switch', async () => {
     queue.shutdown()

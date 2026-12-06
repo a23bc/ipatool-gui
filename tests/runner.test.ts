@@ -10,13 +10,38 @@ vi.mock('electron', () => ({
   app: { getPath: () => '/tmp/ipatool-runner-test', isReady: () => false }
 }))
 
-import { isProgressRender, LineBuffer, startProcess } from '@main/runner'
+import { isProgressRender, LineBuffer, startProcess, type ProcessInput } from '@main/runner'
 
 function chunk(text: string): Buffer {
   return Buffer.from(text, 'utf8')
 }
 
 describe('encrypted session key pipe', () => {
+  it('frames the pool key before queue updates and keeps stdin open until explicitly drained', async () => {
+    const key = 'A'.repeat(43)
+    let pipe!: ProcessInput
+    let first!: () => void
+    const received = new Promise<void>((resolve) => { first = resolve })
+    const handle = startProcess(process.execPath, {
+      args: ['-e', 'let input=""; let key=false; process.stdin.on("data",data=>{input+=data; if(!key && input.length>=43){console.log(input.slice(0,43));input=input.slice(43);key=true;} let end;while((end=input.indexOf("\\n"))>=0){console.log(input.slice(0,end));input=input.slice(end+1);}});'],
+      sessionKeyInput: key, timeoutMs: 5000,
+      onInput: (value) => { pipe = value; pipe.write('{"ids":["first"]}\n') },
+      onLine: (line) => { if (line.includes('first')) first() },
+    })
+    await received
+    expect(handle.pid).not.toBeNull()
+    pipe.write('{"ids":["second"]}\n')
+    pipe.end()
+    const result = await handle.promise
+    expect(result.code).toBe(0)
+    expect(result.stdout).not.toContain(key)
+    expect(result.stdout).toContain('••••')
+    expect(result.stdout).toContain('first')
+    expect(result.stdout).toContain('second')
+    pipe.write('after close')
+    pipe.end()
+  })
+
   it('sends the key only through stdin, closes the pipe, and redacts an echoed key', async () => {
     const key = 'FAKE-SESSION-KEY-FOR-TRANSPORT-TEST-ONLY'
     const lines: string[] = []

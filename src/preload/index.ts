@@ -36,6 +36,7 @@ import type {
   TaskRecord,
   UpdateCheckResult,
   VersionMetadata,
+  VersionMetadataBatchResult,
   VersionsResult,
 } from '../shared/types'
 import type { AppSelector } from '../shared/ipatool/args'
@@ -67,6 +68,8 @@ const EVENT_CHANNELS: ReadonlySet<string> = new Set<EventChannel>([
   'system:theme',
   'window:maximized',
   'update:state',
+  'store:version-metadata-item',
+  'store:version-metadata-pool-state',
 ])
 
 const api: RendererApi = {
@@ -110,6 +113,10 @@ const api: RendererApi = {
   prepareEngine: (selection, refresh) => ipcRenderer.invoke(IPC.EnginePrepare, selection, refresh),
   checkEngineUpdate: () => ipcRenderer.invoke(IPC.EngineCheckUpdate),
   uninstallEngine: (): Promise<EngineStatus> => ipcRenderer.invoke(IPC.EngineUninstall),
+  getAppUpdateState: () => ipcRenderer.invoke(IPC.AppUpdateState),
+  downloadAppUpdate: () => ipcRenderer.invoke(IPC.AppDownloadUpdate),
+  cancelAppUpdate: () => ipcRenderer.invoke(IPC.AppCancelUpdate),
+  installAppUpdate: () => ipcRenderer.invoke(IPC.AppInstallUpdate),
   checkAppUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke(IPC.AppCheckUpdate),
 
   login: (
@@ -146,12 +153,26 @@ const api: RendererApi = {
     ipcRenderer.invoke(IPC.StoreSearch, request),
   listVersions: (selector: AppSelector, platform?: Platform): Promise<Operation<VersionsResult>> =>
     ipcRenderer.invoke(IPC.StoreVersions, selector, platform),
+  cancelVersionMetadata: (ids) => ipcRenderer.invoke(IPC.StoreCancelMetadata, ids),
   getVersionMetadata: (
     selector: AppSelector,
     externalVersionID: string,
     platform?: Platform,
+    requestId?: string,
   ): Promise<Operation<VersionMetadata>> =>
-    ipcRenderer.invoke(IPC.StoreVersionMetadata, selector, externalVersionID, platform),
+    ipcRenderer.invoke(IPC.StoreVersionMetadata, selector, externalVersionID, platform, requestId),
+  getVersionMetadataBatch: (
+    selector: AppSelector,
+    externalVersionIDs: string[],
+    platform?: Platform,
+    concurrency?: number,
+    requestId?: string,
+  ): Promise<Operation<VersionMetadataBatchResult | null>> =>
+    ipcRenderer.invoke(IPC.StoreVersionMetadataBatch, selector, externalVersionIDs, platform, concurrency, requestId),
+  getVersionMetadataPool: (selector, ids, platform, concurrency, requestId) =>
+    ipcRenderer.invoke(IPC.StoreVersionMetadataPool, selector, ids, platform, concurrency, requestId),
+  updateVersionMetadataPool: (requestId, ids) =>
+    ipcRenderer.invoke(IPC.StoreUpdateMetadataPool, requestId, ids),
   listPurchases: (request?: PurchasesRequest): Promise<Operation<PurchasesResult>> =>
     ipcRenderer.invoke(IPC.StorePurchases, request ?? {}),
   purchase: (selector: AppSelector, platform?: Platform): Promise<Operation<PurchaseOutcome>> =>

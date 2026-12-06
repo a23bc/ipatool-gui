@@ -45,6 +45,14 @@ export interface VersionMetadata {
   releaseDate?: string
 }
 
+export interface VersionMetadataBatchItem extends VersionMetadata {
+  error?: string
+}
+
+export interface VersionMetadataBatchResult {
+  items: VersionMetadataBatchItem[]
+}
+
 export interface AccountInfo {
   name: string
   email: string
@@ -477,4 +485,21 @@ export interface ProgressEvent {
   percent: number | null
   speed: number
   etaSec: number | null
+}
+
+/** GUI package update lifecycle, independent of the ipatool engine. */
+export interface AppUpdateState {
+  state:
+    | 'idle'
+    | 'checking'
+    | 'downloading'
+    | 'verifying'
+    | 'downloaded'
+    | 'installing'
+    | 'installer-opened'
+    | 'error'
+  version: string | null
+  received: number
+  total: number | null
+  error: string | null
 }

@@ -26,9 +26,9 @@
 - Pull request 和 `main` 上的 CI 用于验证；仅推送普通功能分支不会构建安装包。
 - 需要检查候选包时，从 Actions 手动运行 **Release** 工作流，保持 `publish` 未勾选。它会构建并上传临时 Actions artifacts（保留 30 天），不会创建 GitHub Release。
 - 正式版确认后，先推送已通过 CI 的提交，再推送与应用版本一致的 `vMAJOR.MINOR.PATCH` 标签。Release 工作流会构建 Windows x64、macOS x64/arm64、Linux x64/arm64，并在全部构建成功后自动创建 **Draft Release**。推标签不会自动公开发布。
-- macOS 当前 CI 产物为 ad-hoc 签名、未公证的 `.app.tar.gz`；CI 不生成 `.dmg`。本机 `npm run dist:mac` 可以生成 DMG，但它不会自动加入 GitHub Release。若正式版要求提供 DMG，必须先验证并明确纳入发布产物，再发布。
+- macOS CI 同时生成 ad-hoc 签名、未公证的 `.app.tar.gz` 和供应用内更新使用的架构匹配 `.dmg`；两者都进入架构专属产物及 SHA256 清单。正式版前应检查 DMG 中的应用与安装链接，并验证更新器选中的文件名与清单一致。
 - 检查 Draft 中五个平台/架构产物、文件名、`SHA256SUMS.txt` 和安装说明；至少验证一个实际下载包能启动。将自动生成说明里的占位内容替换成清晰的版本亮点、已知问题及完整变更链接。只有审核完 Draft 后才点击 **Publish release**。
-- 任一矩阵构建、校验和生成或产物检查失败时，不发布 Draft。若只是 runner 等临时故障，可重跑同一工作流；若需要改代码，则提交修复并使用新的版本号和标签重新构建。绝不移动或覆盖已公开的版本标签。
+- 任一矩阵构建、校验和生成或产物检查失败时，不发布 Draft。若只是 runner 等临时故障，可重跑同一工作流；正式公开后若需要改代码，则提交修复并使用新的版本号和标签重新构建。未公开的 Draft 可在维护者明确决定撤回后删除草稿及候选标签，保留版本号重新准备；必须重新通过 CI、构建、测试和产物核验，不能沿用旧包或旧校验清单。正式公开的版本号和标签绝不复用。
 
 ### ipatool 引擎渠道
 
@@ -58,10 +58,18 @@ The release commit must be merged to `main`, with green CI on that commit. Befor
 - Pull requests and CI on `main` validate changes. Pushing an ordinary feature branch does not build installers.
 - To inspect candidate packages, manually run the **Release** workflow with `publish` unchecked. It uploads temporary Actions artifacts retained for 30 days and creates no GitHub Release.
 - For an approved stable release, push the CI-verified commit and then its matching `vMAJOR.MINOR.PATCH` tag. The Release workflow builds Windows x64, macOS x64/arm64, and Linux x64/arm64. After all builds succeed, it creates a **Draft Release**; pushing a tag does not publish it.
-- Current CI macOS assets are ad-hoc signed, not notarized `.app.tar.gz` archives; CI does not produce a `.dmg`. A local `npm run dist:mac` can produce a DMG, but it is not added to the GitHub Release automatically. If a release requires a DMG, verify and explicitly include it before publishing.
+- macOS CI produces both ad-hoc signed, not notarized `.app.tar.gz` archives and architecture-matched `.dmg` files for in-app updates. Both are included in the per-architecture artifact and SHA256 manifest. Inspect the app and Applications link in each DMG, and confirm the updater-selected filename matches the manifest before release.
 - Inspect all five platform/architecture assets, filenames, `SHA256SUMS.txt`, and installation instructions in the draft; verify at least one downloaded package launches. Replace the generated notes placeholder with concise highlights, known issues, and the full changelog link. Click **Publish release** only after reviewing the draft.
-- If any matrix build, checksum generation, or artifact inspection fails, do not publish. Rerun the same workflow for transient runner failures; if source code must change, commit the fix and build with a new version and tag. Never move or replace a published release tag.
+- If any matrix build, checksum generation, or artifact inspection fails, do not publish. Rerun the same workflow for transient runner failures; after publication, source changes require a new version and tag. An unpublished Draft may be withdrawn by an explicit maintainer decision: delete the draft and candidate tag, then prepare the same version again with fresh CI, builds, smoke tests and artifact verification. Never reuse the old packages or checksums. Published version numbers and tags are never reused.
 
 ### ipatool engine channels
 
 The GUI release number is independent from the ipatool version. Keep these engine sources distinct in the picker: upstream official releases, unpatched Nightly, Nightly Patch based on upstream `main`, and Stable Patch based on an upstream release. Independent encrypted credential storage is supported only by the two Patch channels; ordinary Nightly and upstream builds do not support it. Unless explicitly stated otherwise, users select and update engine channels themselves; a GUI release must not silently replace an engine channel.
+
+## 应用内更新 / In-app updates
+
+GUI 只查询本仓库公开的稳定 Release，Draft 与预发布不参与更新检查。用户主动下载后，先从官方仓库获取 SHA256 清单，对应平台包可使用配置的下载镜像；镜像无法提供自己的可信校验和。下载可取消，校验不通过不安装，安装前再次校验并要求用户确认、暂停下载任务。
+
+macOS 更新必须提供对应架构的 DMG 并加入 SHA256 清单。应用只读挂载并核对应用标识、版本、架构和签名，暂存到安装目录同一文件系统，退出后替换并重启，保留回滚副本直到启动成功。无法写入安装目录或从 DMG 运行时打开安装包供用户安装。Windows 安装版打开 NSIS 安装程序；单文件便携版在退出后替换原文件。Linux AppImage 在可写目录替换自身，deb 交给系统包安装程序确认。Windows ZIP 便携版通过 NSIS 安装程序更新到安装版。系统安装程序仍可能要求系统授权。应用未获 Apple 公证/Windows 签名的限制不因更新入口改变。
+
+The GUI checks published stable releases from this repository. Drafts and prereleases are excluded. Users request downloads and confirm installation separately. The canonical SHA256 manifest is fetched directly; a configured mirror may serve only the package. Failed verification prevents installation, and the cached file is checked again before installation. macOS updates require a matching DMG in the checksum manifest. macOS and writable AppImage installations use staged replacement with rollback; Windows uses NSIS or single-file portable replacement; deb uses the system installer. ZIP-portable Windows copies use the NSIS installer. Platform signing and authorization limitations still apply.

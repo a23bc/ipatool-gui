@@ -62,6 +62,7 @@ export class DownloadQueue extends EventEmitter {
   private readonly progressStamps = new Map<string, number>()
   private persistTimer: NodeJS.Timeout | null = null
   private started = false
+  private updateHolds = 0
   /** Also retains removed IDs, so stale renderer requests cannot re-add them. */
   private readonly unavailableAccounts = new Set<string>()
 
@@ -449,6 +450,20 @@ export class DownloadQueue extends EventEmitter {
     return this.running.size
   }
 
+  /** Keep new jobs queued while a GUI installer is being prepared. */
+  holdForUpdate(): () => void {
+    if (this.running.size > 0)
+      throw new Error('Pause active downloads before installing the GUI update')
+    this.updateHolds += 1
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.updateHolds -= 1
+      this.pump()
+    }
+  }
+
   get hasActiveDownloads(): boolean {
     return this.running.size > 0 || this.items.some((i) => i.state === 'queued')
   }
@@ -481,7 +496,7 @@ export class DownloadQueue extends EventEmitter {
   }
 
   private pump(): void {
-    if (!this.started) return
+    if (!this.started || this.updateHolds > 0) return
     while (this.running.size < this.concurrency) {
       const next = this.items.find((item) => item.state === 'queued' && !this.running.has(item.id) &&
         !this.unavailableAccounts.has(item.accountId || accounts.activeId))

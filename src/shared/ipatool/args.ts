@@ -164,6 +164,31 @@ export function versionMetadataArgs(options: VersionMetadataOptions): string[] {
   return args
 }
 
+export interface VersionMetadataBatchOptions extends AppSelector {
+  externalVersionIDs: string[]
+  platform?: Platform
+  concurrency?: number
+}
+
+export function versionMetadataBatchArgs(options: VersionMetadataBatchOptions): string[] {
+  const args = ['get-version-metadata-batch']
+  pushSelector(args, options)
+  for (const id of options.externalVersionIDs) {
+    args.push('--external-version-id', String(id).trim())
+  }
+  if (options.concurrency !== undefined) {
+    args.push('--concurrency', String(Math.min(8, Math.max(1, Math.round(options.concurrency)))))
+  }
+  pushPlatform(args, options.platform)
+  return args
+}
+
+export function versionMetadataPoolArgs(options: Omit<VersionMetadataBatchOptions, 'externalVersionIDs'>): string[] {
+  const args = versionMetadataBatchArgs({ ...options, externalVersionIDs: [] })
+  args[0] = 'get-version-metadata-pool'
+  return args
+}
+
 /**
  * ipatool derives the package file name from the app metadata:
  *   `<bundleID>_<appID>_<version>.ipa`   (`.pkg` for macOS)

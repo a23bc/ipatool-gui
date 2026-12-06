@@ -14,7 +14,7 @@ import type {
   EngineStatus,
   Settings,
   ThemeMode,
-  UpdateCheckResult
+  UpdateCheckResult,
 } from '@shared/types'
 import { createTranslator, detectLocale, type Locale, type Translator } from '@renderer/i18n'
 import { useUiStore } from './ui'
@@ -26,7 +26,7 @@ const IDLE_ENGINE: EngineStatus = {
   source: null,
   message: null,
   code: null,
-  download: null
+  download: null,
 }
 
 /** Placeholder until the main process reports the real capability. */
@@ -36,7 +36,7 @@ const EMPTY_ACCOUNTS: AccountsSnapshot = {
   credentialSlot: 'file',
   slotBridge: 'not-needed',
   slotDetail: '',
-  legacy: null
+  legacy: null,
 }
 
 export interface AppState {
@@ -173,7 +173,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     notifyOnComplete: true,
     autoCheckUpdates: true,
     confirmCloseWhileDownloading: true,
-    emailHistory: []
+    emailHistory: [],
   },
   engine: IDLE_ENGINE,
   engineUpdate: null,
@@ -202,7 +202,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         api.getAppInfo(),
         api.getSettings(),
         api.getEngineStatus(),
-        api.getAccounts()
+        api.getAccounts(),
       ])
     } catch (error) {
       // Release the latch so the UI can offer a retry. The failure is surfaced
@@ -215,7 +215,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
     }
 
     const systemTheme: 'light' | 'dark' =
-      typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: light)').matches
         ? 'light'
         : 'dark'
 
@@ -233,40 +234,52 @@ export const useAppStore = create<AppState>()((set, get) => ({
       locale,
       t: createTranslator(locale),
       ready: true,
-      bootError: null
+      bootError: null,
     })
 
     // --- event subscriptions -------------------------------------------
     // Every unsubscribe is collected so disposeAppStore() can fully detach
     // this store from the bridge (HMR / tests).
-    disposers.push(api.on('engine:status', (next) => set({ engine: next })))
+    disposers.push(
+      api.on('engine:status', (next) =>
+        set((state) => ({
+          engine: next,
+          ...(state.engine.version !== next.version || state.engine.path !== next.path
+            ? { engineUpdate: null }
+            : {}),
+        })),
+      ),
+    )
     disposers.push(api.on('engine:progress', (next) => set({ engine: next })))
     disposers.push(
       api.on('engine:update', (next) => {
+        if (next.current !== get().engine.version?.replace(/^v/, '')) return
         set({ engineUpdate: { latest: next.latest, hasUpdate: next.hasUpdate } })
         if (next.hasUpdate && next.latest) {
           useUiStore.getState().toast({
             kind: 'info',
             message: get().t('engine.updateAvailable', { version: next.latest }),
             actionLabel: get().t('nav.settings'),
-            onAction: () => useUiStore.getState().openSettings('engine')
+            onAction: () => useUiStore.getState().openSettings('engine'),
           })
         }
-      })
+      }),
     )
 
     // The account list is the single source of truth for "who are we signed in
     // as": the active pointer, every session's state and the platform's
     // credential-slot capability all arrive together.
     disposers.push(
-      api.on('accounts:changed', (next) => set({ accounts: next, account: activeIdentity(next), accountChecked: true }))
+      api.on('accounts:changed', (next) =>
+        set({ accounts: next, account: activeIdentity(next), accountChecked: true }),
+      ),
     )
 
     disposers.push(
       api.on('system:theme', (next) => {
         set({ systemTheme: next })
         applyTheme(resolveTheme(get().settings.theme, next))
-      })
+      }),
     )
 
     disposers.push(
@@ -276,9 +289,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
         set((state) => ({
           settings: next,
           locale,
-          t: locale === state.locale ? state.t : createTranslator(locale)
+          t: locale === state.locale ? state.t : createTranslator(locale),
         }))
-      })
+      }),
     )
 
     // The main process resolves/downloads the engine after first paint; make
@@ -304,7 +317,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         toast({
           kind: 'error',
           message: get().t('settings.about.updateFailed'),
-          detail: error instanceof Error ? error.message : String(error)
+          detail: error instanceof Error ? error.message : String(error),
         })
       }
       return null
@@ -320,7 +333,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           toast({
             kind: 'error',
             message: get().t('settings.about.updateFailed'),
-            detail: result.error
+            detail: result.error,
           })
         }
       }
@@ -337,10 +350,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
         duration: 15_000,
         ...(url
           ? {
-              actionLabel: get().t('common.open'),
-              onAction: () => void window.api.openExternal(url)
+              actionLabel: get().t('settings.about.checkUpdate'),
+              onAction: () => useUiStore.getState().openSettings('about'),
             }
-          : {})
+          : {}),
       })
     } else if (!silent) {
       toast({ kind: 'info', message: get().t('settings.about.updateLatest') })
@@ -357,7 +370,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       settings,
       locale,
       ...(patch.defaultEngine !== undefined ? { engineUpdate: null } : {}),
-      t: locale === state.locale ? state.t : createTranslator(locale)
+      t: locale === state.locale ? state.t : createTranslator(locale),
     }))
   },
 
@@ -368,7 +381,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     set((state) => ({
       settings,
       locale,
-      t: locale === state.locale ? state.t : createTranslator(locale)
+      t: locale === state.locale ? state.t : createTranslator(locale),
     }))
   },
 
@@ -386,7 +399,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
     // does not keep nagging.
     void window.api
       .checkEngineUpdate()
-      .then((check) => set({ engineUpdate: { latest: check.latest, hasUpdate: check.hasUpdate } }))
+      .then((check) => {
+        if (check.current === get().engine.version?.replace(/^v/, ''))
+          set({ engineUpdate: { latest: check.latest, hasUpdate: check.hasUpdate } })
+      })
       .catch(() => set({ engineUpdate: null }))
     return engine
   },
@@ -401,7 +417,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const account = await window.api.refreshAccount(accountId)
     set((state) => ({
       account: accountId === undefined ? account : state.account,
-      accountChecked: true
+      accountChecked: true,
     }))
     return account
   },
@@ -481,8 +497,14 @@ export const useAppStore = create<AppState>()((set, get) => ({
     } catch (error) {
       // A failed switch may still have moved the active pointer (it is committed
       // before the probe runs), so re-read rather than assuming nothing changed.
-      await get().getAccounts().catch(() => undefined)
-      return { ok: false, status: 'error', message: error instanceof Error ? error.message : String(error) }
+      await get()
+        .getAccounts()
+        .catch(() => undefined)
+      return {
+        ok: false,
+        status: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      }
     }
   },
 
@@ -503,15 +525,20 @@ export const useAppStore = create<AppState>()((set, get) => ({
         useUiStore.getState().toast({
           kind: 'error',
           message: t('accounts.remove.failed'),
-          detail: result.code === 'profile-busy'
-            ? t('errors.profile-busy') + ' ' + t('errors.profile-busy.hint')
-            : result.code === 'disk' ? t('accounts.remove.diskError') : result.error
+          detail:
+            result.code === 'profile-busy'
+              ? t('errors.profile-busy') + ' ' + t('errors.profile-busy.hint')
+              : result.code === 'disk'
+                ? t('accounts.remove.diskError')
+                : result.error,
         })
         return false
       }
       const { snapshot } = result.data
       set({
-        accounts: snapshot, account: activeIdentity(snapshot), accountChecked: true,
+        accounts: snapshot,
+        account: activeIdentity(snapshot),
+        accountChecked: true,
         pendingAddRestoreId: get().pendingAddRestoreId === id ? null : get().pendingAddRestoreId,
       })
       return true
@@ -519,7 +546,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       useUiStore.getState().toast({
         kind: 'error',
         message: get().t('accounts.remove.failed'),
-        detail: error instanceof Error ? error.message : String(error)
+        detail: error instanceof Error ? error.message : String(error),
       })
       return false
     }
@@ -531,9 +558,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
       set({ accounts: snapshot, account: activeIdentity(snapshot), accountChecked: true })
       return { ok: check.status === 'ok', status: check.status, message: check.message }
     } catch (error) {
-      return { ok: false, status: 'error', message: error instanceof Error ? error.message : String(error) }
+      return {
+        ok: false,
+        status: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      }
     }
-  }
+  },
 }))
 
 /** True when the engine can actually run commands. */
