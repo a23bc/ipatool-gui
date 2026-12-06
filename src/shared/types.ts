@@ -45,6 +45,14 @@ export interface VersionMetadata {
   releaseDate?: string
 }
 
+export interface VersionMetadataBatchItem extends VersionMetadata {
+  error?: string
+}
+
+export interface VersionMetadataBatchResult {
+  items: VersionMetadataBatchItem[]
+}
+
 export interface AccountInfo {
   name: string
   email: string

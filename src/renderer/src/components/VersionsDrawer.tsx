@@ -69,11 +69,8 @@ export function VersionsDrawer(): ReactNode {
   const onVisibleRange = useCallback(
     (range: { start: number; end: number }) => {
       const currentIds = useVersionsStore.getState().ids
-      // A little lookahead so rows resolve just before they scroll into view.
-      enqueueVisible(
-        currentIds.slice(range.start, range.end + 1),
-        currentIds.slice(range.end + 1, range.end + 7),
-      )
+      // Render buffers keep scrolling smooth, but must not start offscreen queries.
+      enqueueVisible(currentIds.slice(range.start, range.end + 1))
     },
     [enqueueVisible],
   )
@@ -211,7 +208,7 @@ export function VersionsDrawer(): ReactNode {
           style={{ borderColor: 'var(--border)' }}
         >
           <label className="flex items-center gap-2">
-            {t('versions.workers')}
+            <span title={t('versions.workersHelp')}>{t('versions.workers')}</span>
             <select
               className="input h-[26px] w-[58px]"
               value={concurrency}

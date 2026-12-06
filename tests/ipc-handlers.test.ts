@@ -145,6 +145,8 @@ vi.mock('@main/api', () => {
       search: async () => ({ count: 0, apps: [] }),
       listVersions: async () => ({ bundleID: '', externalVersionIdentifiers: [] }),
       getVersionMetadata: async () => ({ externalVersionID: '', displayVersion: '' }),
+      getVersionMetadataBatch: vi.fn(async () => ({ items: [] })),
+      getVersionMetadataPool: vi.fn(async () => ({ items: [] })),
       listPurchases: async () => ({ count: 0, totalCount: 0, page: 1, apps: [] }),
       purchase: async () => ({ alreadyOwned: false }),
       login: async () => ({ status: 'ok', account: null, message: '', taskId: 't' }),
@@ -382,6 +384,10 @@ describe('IPC forwarding and structured failures', () => {
     const metadata = vi.spyOn(ipatoolApi, 'getVersionMetadata')
     await call(IPC.StoreVersionMetadata, null, 123)
     expect(metadata).toHaveBeenLastCalledWith({}, '123', undefined)
+    const metadataBatch = vi.mocked(ipatoolApi.getVersionMetadataBatch)
+    metadataBatch.mockClear()
+    await call(IPC.StoreVersionMetadataBatch, { appId: 42 }, ['123', '456'], 'ipad', 8)
+    expect(metadataBatch).toHaveBeenLastCalledWith({ appId: 42 }, ['123', '456'], 'ipad', 8)
     const purchases = vi.spyOn(ipatoolApi, 'listPurchases')
     await call(IPC.StorePurchases)
     expect(purchases).toHaveBeenLastCalledWith(1, undefined, undefined)
@@ -1067,6 +1073,80 @@ describe('IPC window and event forwarding', () => {
 })
 
 describe('metadata cancellation ownership', () => {
+  it('isolates pool queue updates and output to the renderer that owns the process', async () => {
+    const { EventEmitter } = await import('node:events')
+    const first = Object.assign(new EventEmitter(), { id: 501, send: vi.fn(), isDestroyed: () => false })
+    const second = Object.assign(new EventEmitter(), { id: 502, send: vi.fn() })
+    let resolve!: (value: { items: [] }) => void
+    let input!: import('@main/metadata-pool').MetadataPoolInput
+    let signal!: AbortSignal
+    let emit!: (item: { externalVersionID: string; displayVersion: string }) => void
+    let status!: (value: { active: string[]; queued: string[] }) => void
+    vi.spyOn(ipatoolApi, 'getVersionMetadataPool').mockImplementationOnce(
+      (_selector, queue, _platform, _concurrency, requestSignal, onItem, onState) => {
+        input = queue; signal = requestSignal; emit = onItem; status = onState
+        return new Promise((done) => { resolve = done })
+      },
+    )
+    const pending = state.handlers.get(IPC.StoreVersionMetadataPool)!({ sender: first }, { appId: 42 }, ['a', 'b'], 'iphone', 8, 'version-5-1')
+    expect(state.handlers.get(IPC.StoreUpdateMetadataPool)!({ sender: second }, 'version-5-1', ['foreign'])).toBe(false)
+    expect(state.handlers.get(IPC.StoreUpdateMetadataPool)!({ sender: first }, 'version-5-1', ['b', 'c'])).toBe(true)
+    expect(input.requested.has('c')).toBe(true)
+    expect(input.requested.has('foreign')).toBe(false)
+    status({ active: ['b'], queued: ['c'] })
+    emit({ externalVersionID: 'b', displayVersion: '2' })
+    expect(first.send).toHaveBeenCalledTimes(2)
+    expect(second.send).not.toHaveBeenCalled()
+    state.handlers.get(IPC.StoreCancelMetadata)!({ sender: second }, ['version-5-1'])
+    expect(signal.aborted).toBe(false)
+    state.handlers.get(IPC.StoreCancelMetadata)!({ sender: first }, ['version-5-1'])
+    emit({ externalVersionID: 'c', displayVersion: '3' })
+    status({ active: [], queued: [] })
+    expect(first.send).toHaveBeenCalledTimes(2)
+    expect(state.handlers.get(IPC.StoreUpdateMetadataPool)!({ sender: first }, 'version-5-1', ['late'])).toBe(false)
+    resolve({ items: [] })
+    await pending
+    expect(first.listenerCount('destroyed')).toBe(0)
+    expect(state.handlers.get(IPC.StoreUpdateMetadataPool)!({ sender: first }, 'version-5-1', null)).toBe(false)
+  })
+
+  it('validates metadata pool limits and replacement queue input', () => {
+    expect(() => call(IPC.StoreVersionMetadataPool, {}, ['a', 'a'], 'iphone', 8, 'version-1-1')).toThrow('Invalid metadata queue')
+    expect(() => call(IPC.StoreVersionMetadataPool, {}, ['a'], 'iphone', 9, 'version-1-1')).toThrow('Invalid metadata concurrency')
+    expect(() => call(IPC.StoreVersionMetadataPool, {}, ['a'], 'iphone', 8, '../bad')).toThrow('Invalid metadata pool request ID')
+    expect(() => call(IPC.StoreUpdateMetadataPool, 'version-1-1', Array.from({ length: 65 }, (_, i) => String(i)))).toThrow('Invalid metadata queue')
+    expect(() => call(IPC.StoreUpdateMetadataPool, '../bad', null)).toThrow('Invalid metadata pool request ID')
+  })
+
+  it('streams items only to the requesting renderer while its batch is active', async () => {
+    const { EventEmitter } = await import('node:events')
+    const first = Object.assign(new EventEmitter(), { id: 401, send: vi.fn(), isDestroyed: () => false })
+    const second = Object.assign(new EventEmitter(), { id: 402, send: vi.fn() })
+    let resolve!: (value: { items: [] }) => void
+    let emit!: (item: { externalVersionID: string; displayVersion: string }) => void
+    vi.spyOn(ipatoolApi, 'getVersionMetadataBatch').mockImplementationOnce(
+      (_selector, _ids, _platform, _concurrency, _signal, onItem) => {
+        emit = onItem!
+        return new Promise((done) => { resolve = done })
+      },
+    )
+    const pending = state.handlers.get(IPC.StoreVersionMetadataBatch)!(
+      { sender: first }, {}, ['1', '2'], undefined, 2, 'version-4-1',
+    )
+    const item = { externalVersionID: '1', displayVersion: '1.0' }
+    emit(item)
+    expect(first.send).toHaveBeenCalledExactlyOnceWith('store:version-metadata-item', { requestId: 'version-4-1', item })
+    expect(second.send).not.toHaveBeenCalled()
+    state.handlers.get(IPC.StoreCancelMetadata)!({ sender: first }, ['version-4-1'])
+    emit({ externalVersionID: '2', displayVersion: '2.0' })
+    expect(first.send).toHaveBeenCalledOnce()
+    resolve({ items: [] })
+    await pending
+    emit(item)
+    expect(first.send).toHaveBeenCalledOnce()
+    expect(first.listenerCount('destroyed')).toBe(0)
+  })
+
   it('cancels only requests created by the same renderer and releases them after completion', async () => {
     const { EventEmitter } = await import('node:events')
     const first = Object.assign(new EventEmitter(), { id: 101 })
@@ -1096,6 +1176,38 @@ describe('metadata cancellation ownership', () => {
     await pending
     expect(first.listenerCount('destroyed')).toBe(0)
   })
+
+  it('forwards and cancels a batch only from the renderer that created it', async () => {
+    const { EventEmitter } = await import('node:events')
+    const first = Object.assign(new EventEmitter(), { id: 201 })
+    const second = Object.assign(new EventEmitter(), { id: 202 })
+    let resolve!: (value: { items: [] }) => void
+    let signal: AbortSignal | undefined
+    vi.spyOn(ipatoolApi, 'getVersionMetadataBatch').mockImplementationOnce(
+      (_selector, _ids, _platform, _concurrency, requestSignal) => {
+        signal = requestSignal
+        return new Promise((done) => {
+          resolve = done
+        })
+      },
+    )
+    const pending = state.handlers.get(IPC.StoreVersionMetadataBatch)!(
+      { sender: first },
+      { appId: 42 },
+      ['123', '456'],
+      'iphone',
+      8,
+      'version-2-1',
+    )
+    state.handlers.get(IPC.StoreCancelMetadata)!({ sender: second }, ['version-2-1'])
+    expect(signal!.aborted).toBe(false)
+    state.handlers.get(IPC.StoreCancelMetadata)!({ sender: first }, ['version-2-1'])
+    expect(signal!.aborted).toBe(true)
+    resolve({ items: [] })
+    await pending
+    expect(first.listenerCount('destroyed')).toBe(0)
+  })
+
   it('rejects arbitrary tokens and oversized cancellation requests', () => {
     expect(() => call(IPC.StoreVersionMetadata, {}, '123', undefined, '../../untrusted')).toThrow(
       'Invalid metadata request',
@@ -1103,6 +1215,37 @@ describe('metadata cancellation ownership', () => {
     expect(() => call(IPC.StoreCancelMetadata, Array(101).fill('version-1-1'))).toThrow(
       'Invalid metadata request',
     )
+    expect(() => call(IPC.StoreVersionMetadataBatch, {}, [])).toThrow('Invalid metadata batch')
+    for (const ids of [['same', ' same '], [''], ['x'.repeat(129)], Array(65).fill('1'), [null]]) {
+      expect(() => call(IPC.StoreVersionMetadataBatch, {}, ids)).toThrow('Invalid metadata batch')
+    }
+    for (const concurrency of [0, 9, 1.5, NaN, '8']) {
+      expect(() => call(IPC.StoreVersionMetadataBatch, {}, ['1'], undefined, concurrency)).toThrow(
+        'Invalid metadata concurrency',
+      )
+    }
+  })
+
+  it('aborts a batch when its renderer is destroyed and releases the listener when it settles', async () => {
+    const { EventEmitter } = await import('node:events')
+    const sender = Object.assign(new EventEmitter(), { id: 301 })
+    let resolve!: (value: { items: [] }) => void
+    let signal: AbortSignal | undefined
+    vi.spyOn(ipatoolApi, 'getVersionMetadataBatch').mockImplementationOnce(
+      (_selector, _ids, _platform, _concurrency, requestSignal) => {
+        signal = requestSignal
+        return new Promise((done) => { resolve = done })
+      },
+    )
+    const pending = state.handlers.get(IPC.StoreVersionMetadataBatch)!(
+      { sender }, {}, ['1'], undefined, 8, 'version-3-1',
+    )
+    expect(signal!.aborted).toBe(false)
+    sender.emit('destroyed')
+    expect(signal!.aborted).toBe(true)
+    resolve({ items: [] })
+    await pending
+    expect(sender.listenerCount('destroyed')).toBe(0)
   })
 })
 

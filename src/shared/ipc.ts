@@ -32,6 +32,8 @@ import type {
   UpdateCheckResult,
   AppUpdateState,
   VersionMetadata,
+  VersionMetadataBatchItem,
+  VersionMetadataBatchResult,
   VersionsResult,
   PurchaseOutcome,
 } from './types'
@@ -76,6 +78,9 @@ export const IPC = Object.freeze({
   StoreSearch: 'store:search',
   StoreVersions: 'store:versions',
   StoreVersionMetadata: 'store:version-metadata',
+  StoreVersionMetadataBatch: 'store:version-metadata-batch',
+  StoreVersionMetadataPool: 'store:version-metadata-pool',
+  StoreUpdateMetadataPool: 'store:update-metadata-pool',
   StoreCancelMetadata: 'store:cancel-metadata',
   StorePurchases: 'store:purchases',
   StorePurchase: 'store:purchase',
@@ -182,6 +187,8 @@ export interface EventPayloadMap {
   'system:theme': 'light' | 'dark'
   'window:maximized': boolean
   'update:state': AppUpdateState
+  'store:version-metadata-item': { requestId: string; item: VersionMetadataBatchItem }
+  'store:version-metadata-pool-state': { requestId: string; active: string[]; queued: string[] }
 }
 
 export type EventChannel = keyof EventPayloadMap
@@ -270,6 +277,21 @@ export interface RendererApi {
     platform?: Platform,
     requestId?: string,
   ): Promise<Operation<VersionMetadata>>
+  getVersionMetadataBatch(
+    selector: AppSelector,
+    externalVersionIDs: string[],
+    platform?: Platform,
+    concurrency?: number,
+    requestId?: string,
+  ): Promise<Operation<VersionMetadataBatchResult | null>>
+  getVersionMetadataPool(
+    selector: AppSelector,
+    externalVersionIDs: string[],
+    platform: Platform | undefined,
+    concurrency: number,
+    requestId: string,
+  ): Promise<Operation<VersionMetadataBatchResult | null>>
+  updateVersionMetadataPool(requestId: string, externalVersionIDs: string[] | null): Promise<boolean>
   listPurchases(request?: PurchasesRequest): Promise<Operation<PurchasesResult>>
   purchase(selector: AppSelector, platform?: Platform): Promise<Operation<PurchaseOutcome>>
 

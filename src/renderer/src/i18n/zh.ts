@@ -234,11 +234,13 @@ export const zh: Dict = {
 
   /* ---------------- versions ---------------- */
   'versions.workers': '查询并发',
+  'versions.workersHelp':
+    '同时查询版本元数据的数量上限。补丁引擎会在一个 ipatool 进程内批量查询；旧引擎仍会为每项启动一个进程。',
   'versions.pause': '暂停查询',
   'versions.resume': '继续查询',
   'versions.retry': '重试失败项（{n}）',
   'versions.pool': '进行中 {active} · 排队 {pending}',
-  'versions.paused': '已暂停：{done}/{total}。继续后优先查询当前可见版本。',
+  'versions.paused': '已暂停，累计已解析 {done}/{total}。继续后仅查询当前可见版本。',
   'versions.title': '版本历史',
   'versions.subtitle': '{name}',
   'versions.loading': '正在获取可用版本…',
@@ -251,8 +253,8 @@ export const zh: Dict = {
   'versions.resolving': '解析中 {done}/{total}…',
   'versions.resolved': '版本号解析完成',
   'versions.explain':
-    'ipatool 返回的版本是不透明的外部标识符。解析会逐个调用 get-version-metadata 取得可读版本号和发布日期；已做并发限制和缓存。',
-  'versions.lazyHint': '已解析 {done}/{total}。优先查询当前可见版本；滚动会取消离屏查询。',
+    'ipatool 返回的版本是不透明的外部标识符。补丁引擎在一个进程内并发解析，完成一项就显示并补入下一项；旧引擎逐项调用。结果会缓存。',
+  'versions.lazyHint': '累计已解析 {done}/{total}。仅查询当前可见版本；滚动会取消离屏查询。',
   'versions.downloadThis': '下载此版本',
   'versions.select': '选择要下载的版本',
   'versions.useLatest': '最新版本',

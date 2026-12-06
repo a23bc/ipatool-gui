@@ -11,6 +11,7 @@ import {
   searchArgs,
   versionArgs,
   versionMetadataArgs,
+  versionMetadataBatchArgs,
   withGlobals
 } from '@shared/ipatool/args'
 
@@ -210,6 +211,30 @@ describe('get-version-metadata', () => {
       '--external-version-id',
       '86394041'
     ])
+  })
+
+  it('builds a bounded metadata batch command for the selected app and platform', () => {
+    expect(
+      versionMetadataBatchArgs({
+        appId: 7,
+        externalVersionIDs: ['v1', 'v2'],
+        platform: 'ipad',
+        concurrency: 8,
+      }),
+    ).toEqual([
+      'get-version-metadata-batch',
+      '-i',
+      '7',
+      '--external-version-id',
+      'v1',
+      '--external-version-id',
+      'v2',
+      '--concurrency',
+      '8',
+      '--platform',
+      'ipad',
+    ])
+    expect(versionMetadataBatchArgs({ externalVersionIDs: ['v1'], concurrency: 99 })).toContain('8')
   })
 })
 

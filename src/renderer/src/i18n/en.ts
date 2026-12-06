@@ -243,11 +243,13 @@ export const en = {
 
   /* ---------------- versions ---------------- */
   'versions.workers': 'Concurrency',
+  'versions.workersHelp':
+    'Concurrent version metadata lookups. Patched engines batch them in one ipatool process; older engines start one process per lookup.',
   'versions.pause': 'Pause',
   'versions.resume': 'Resume',
   'versions.retry': 'Retry failed ({n})',
   'versions.pool': 'Active {active} · Queued {pending}',
-  'versions.paused': 'Paused: {done}/{total}. Resume to resolve visible versions first.',
+  'versions.paused': 'Paused: {done}/{total} resolved so far. Resume to query visible versions only.',
   'versions.title': 'Version history',
   'versions.subtitle': '{name}',
   'versions.loading': 'Fetching available versions…',
@@ -260,9 +262,9 @@ export const en = {
   'versions.resolving': 'Resolving {done}/{total}…',
   'versions.resolved': 'Version names resolved',
   'versions.explain':
-    'ipatool lists versions as opaque external identifiers. Resolving calls get-version-metadata for each one to show the human version and release date; this is rate-limited and cached.',
+    'ipatool lists versions as opaque external identifiers. Patched engines resolve versions concurrently in one process, displaying each result and filling each free slot immediately; older engines use one command per version. Results are cached.',
   'versions.lazyHint':
-    'Resolving on demand: {done}/{total} resolved. Scroll to resolve more; closing stops it.',
+    '{done}/{total} resolved so far. Only visible versions are queried; scrolling cancels offscreen queries.',
   'versions.downloadThis': 'Download this version',
   'versions.select': 'Select version to download',
   'versions.useLatest': 'Latest version',

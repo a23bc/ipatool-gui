@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@main/runner', () => ({ run: vi.fn() }))
 import { run } from '@main/runner'
-import { requireEncryptedSessionEngine } from '@main/credential-protocol'
+import { requireEncryptedSessionEngine, supportsEngineCommand } from '@main/credential-protocol'
 
 const directories: string[] = []
 async function binary(): Promise<string> {
@@ -46,5 +46,42 @@ describe('encrypted session engine compatibility', () => {
     await expect(requireEncryptedSessionEngine(file)).rejects.toThrow()
     vi.mocked(run).mockResolvedValue({ ...outcome(help), timedOut: true })
     await expect(requireEncryptedSessionEngine(file)).rejects.toThrow()
+  })
+})
+
+describe('optional engine command detection', () => {
+  it('retries a transient help failure and shares its fallback across concurrent callers', async () => {
+    const file = await binary()
+    vi.mocked(run).mockResolvedValueOnce({ ...outcome(''), timedOut: true })
+    await expect(Promise.all([
+      supportsEngineCommand(file, 'get-version-metadata-batch'),
+      supportsEngineCommand(file, 'get-version-metadata-batch'),
+    ])).resolves.toEqual([false, false])
+    vi.mocked(run).mockResolvedValueOnce(outcome('  get-version-metadata-batch  Batch metadata'))
+    await expect(supportsEngineCommand(file, 'get-version-metadata-batch')).resolves.toBe(true)
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it('finds an exact batch command and deduplicates concurrent help probes', async () => {
+    const file = await binary()
+    vi.mocked(run).mockResolvedValue(
+      outcome('Available Commands:\n  get-version-metadata-batch  Resolve version metadata in parallel\n'),
+    )
+    await expect(
+      Promise.all([
+        supportsEngineCommand(file, 'get-version-metadata-batch'),
+        supportsEngineCommand(file, 'get-version-metadata-batch'),
+      ]),
+    ).resolves.toEqual([true, true])
+    expect(run).toHaveBeenCalledExactlyOnceWith(file, { args: ['--help'], timeoutMs: 10_000 })
+  })
+
+  it.each([
+    'Available Commands:\n  get-version-metadata  Resolve one version\n',
+    'Available Commands:\n  get-version-metadata-batch-extra  Similar command\n',
+  ])('does not match missing or lookalike commands: %s', async (text) => {
+    const file = await binary()
+    vi.mocked(run).mockResolvedValue(outcome(text))
+    await expect(supportsEngineCommand(file, 'get-version-metadata-batch')).resolves.toBe(false)
   })
 })

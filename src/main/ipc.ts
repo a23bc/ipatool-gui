@@ -54,8 +54,18 @@ import { taskRegistry } from './tasks'
 import { APP_PRODUCT, APP_VERSION, checkAppUpdate } from './update'
 import { appUpdater } from './app-updater'
 import { syncTitleBarOverlay } from './window'
+import { MetadataPoolInput } from './metadata-pool'
 
 const metadataRequests = new Map<string, AbortController>()
+const metadataPools = new Map<string, MetadataPoolInput>()
+
+function metadataIDs(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 64 ||
+      value.some((id) => typeof id !== 'string' || !id.trim() || id.length > 128) ||
+      new Set(value.map((id: string) => id.trim())).size !== value.length)
+    throw new Error('Invalid metadata queue')
+  return value.map((id: string) => id.trim())
+}
 
 export function broadcast<T>(channel: string, payload: T): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -496,6 +506,43 @@ export function registerIpc(): void {
     if (!Array.isArray(ids) || ids.length > 100) throw new Error('Invalid metadata request IDs')
     for (const id of ids) metadataRequests.get(String(event.sender.id) + ':' + String(id))?.abort()
   })
+  ipcMain.handle(IPC.StoreUpdateMetadataPool, (event, requestId: string, ids: string[] | null) => {
+    if (!/^version-\d+-\d+$/.test(requestId)) throw new Error('Invalid metadata pool request ID')
+    const validated = ids === null ? null : metadataIDs(ids)
+    const key = String(event.sender.id) + ':' + requestId
+    if (metadataRequests.get(key)?.signal.aborted) return false
+    return metadataPools.get(key)?.update(validated) ?? false
+  })
+  ipcMain.handle(IPC.StoreVersionMetadataPool, (event, selector, ids, platform, concurrency, requestId) => {
+    const validated = metadataIDs(ids)
+    if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8)
+      throw new Error('Invalid metadata concurrency')
+    if (typeof requestId !== 'string' || !/^version-\d+-\d+$/.test(requestId))
+      throw new Error('Invalid metadata pool request ID')
+    if (metadataRequests.size >= 64) throw new Error('Too many metadata requests')
+    const key = String(event.sender.id) + ':' + requestId
+    const controller = new AbortController()
+    const input = new MetadataPoolInput(validated)
+    metadataRequests.get(key)?.abort()
+    metadataRequests.set(key, controller)
+    metadataPools.set(key, input)
+    const onDestroyed = (): void => controller.abort()
+    event.sender.once('destroyed', onDestroyed)
+    const live = (): boolean => !controller.signal.aborted &&
+      metadataRequests.get(key) === controller && !event.sender.isDestroyed()
+    return wrap(() => ipatoolApi.getVersionMetadataPool(
+      selector ?? {}, input, platform, concurrency, controller.signal,
+      (item) => { if (live()) event.sender.send('store:version-metadata-item', { requestId, item }) },
+      (state) => { if (live()) event.sender.send('store:version-metadata-pool-state', { requestId, ...state }) },
+    )).finally(() => {
+      input.update(null)
+      event.sender.removeListener('destroyed', onDestroyed)
+      if (metadataRequests.get(key) === controller) {
+        metadataRequests.delete(key)
+        metadataPools.delete(key)
+      }
+    })
+  })
   ipcMain.handle(
     IPC.StoreVersionMetadata,
     (
@@ -532,6 +579,63 @@ export function registerIpc(): void {
       ).finally(() => {
         if (requestId) event.sender.removeListener('destroyed', onDestroyed)
         if (requestId && metadataRequests.get(key) === controller) metadataRequests.delete(key)
+      })
+    },
+  )
+
+  ipcMain.handle(
+    IPC.StoreVersionMetadataBatch,
+    (
+      event,
+      selector: { appId?: number; bundleID?: string },
+      externalVersionIDs: string[],
+      platform?: Settings['defaultPlatform'],
+      concurrency?: number,
+      requestId?: string,
+    ) => {
+      if (
+        !Array.isArray(externalVersionIDs) ||
+        externalVersionIDs.length === 0 ||
+        externalVersionIDs.length > 64 ||
+        externalVersionIDs.some((id) => typeof id !== 'string' || !id.trim() || id.length > 128) ||
+        new Set(externalVersionIDs.map((id) => id.trim())).size !== externalVersionIDs.length
+      )
+        throw new Error('Invalid metadata batch')
+      if (concurrency !== undefined && (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8))
+        throw new Error('Invalid metadata concurrency')
+      if (requestId !== undefined && !/^version-\d+-\d+$/.test(requestId))
+        throw new Error('Invalid metadata batch request ID')
+      if (metadataRequests.size >= 64) throw new Error('Too many metadata requests')
+      if (!requestId)
+        return wrap(() =>
+          ipatoolApi.getVersionMetadataBatch(
+            selector ?? {},
+            externalVersionIDs.map((id) => id.trim()),
+            platform,
+            concurrency ?? 8,
+          ),
+        )
+      const key = String(event.sender.id) + ':' + requestId
+      const controller = new AbortController()
+      const onDestroyed = (): void => controller.abort()
+      metadataRequests.get(key)?.abort()
+      metadataRequests.set(key, controller)
+      event.sender.once('destroyed', onDestroyed)
+      return wrap(() =>
+        ipatoolApi.getVersionMetadataBatch(
+          selector ?? {},
+          externalVersionIDs.map((id) => id.trim()),
+          platform,
+          concurrency ?? 8,
+          controller.signal,
+          (item) => {
+            if (controller.signal.aborted || metadataRequests.get(key) !== controller || event.sender.isDestroyed()) return
+            event.sender.send('store:version-metadata-item', { requestId, item })
+          },
+        ),
+      ).finally(() => {
+        event.sender.removeListener('destroyed', onDestroyed)
+        if (metadataRequests.get(key) === controller) metadataRequests.delete(key)
       })
     },
   )
